@@ -28,3 +28,17 @@ it('pages exact current-session sources and rejects model-supplied session ident
 it('allows archive reads under the default coding policy', async () => {
     expect(await defaultCodingPolicy().evaluate({ name: 'read_tool_result', args: { callId: 'a' } })).toEqual({ kind: 'allow' });
 });
+
+it('rejects stale generated references after a transcript replacement even if both locators are reused', async () => {
+    const { archivedToolResultReference, archivedToolResultDefinition } = await import('./archive.js');
+    const source = { role: 'tool_result' as const, toolName: 'read', toolCallId: 'again', content: 'first' };
+    const host = { sessionId: 'local' };
+    for (const index of [undefined, 0]) {
+        const ref = archivedToolResultReference(source, 0, [archivedToolResultDefinition()], index)!;
+        const args = JSON.parse(ref.slice(ref.indexOf('(') + 1, -1));
+        const runtime = archiveToolRuntime(async () => [source]);
+        expect((await runtime.call('read_tool_result', args, host)).ok).toBe(true);
+        const replaced = archiveToolRuntime(async () => [{ ...source, content: 'second' }]);
+        expect((await replaced.call('read_tool_result', args, host)).ok).toBe(false);
+    }
+});

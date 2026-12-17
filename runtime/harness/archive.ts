@@ -1,15 +1,16 @@
 import { z } from 'zod';
 import type { Message, ToolDefinition, ToolResultMessage } from '../../contracts/llm.js';
 import type { IValidatedToolRuntime, ToolCallValidation } from '../../contracts/tool-runtime.js';
-import { readArchivedToolResult } from '../ToolOutput.js';
+import { readArchivedToolResult, toolResultDigest } from '../ToolOutput.js';
 
+const digest = z.string().regex(/^[A-Za-z0-9_-]{43}$/).optional();
 const archivedToolResultSchema = z.union([
-    z.object({ callId: z.string().trim().min(1).max(1000), offset: z.number().int().nonnegative().optional() }).strict(),
-    z.object({ messageIndex: z.number().int().nonnegative(), offset: z.number().int().nonnegative().optional() }).strict(),
+    z.object({ digest, callId: z.string().trim().min(1).max(1000), offset: z.number().int().nonnegative().optional() }).strict(),
+    z.object({ digest, messageIndex: z.number().int().nonnegative(), offset: z.number().int().nonnegative().optional() }).strict(),
 ]);
 
 const definition: ToolDefinition = {
-    name: 'read_tool_result', description: 'Read exact saved tool-result text from this session by callId or original messageIndex. Returns at most 8000 UTF-16 code units; use nextOffset until eof. This reads historical evidence and never reruns the tool.',
+    name: 'read_tool_result', description: 'Read exact saved tool-result text from this session by callId or original messageIndex. Returns at most 8000 UTF-16 code units; keep the supplied digest and use nextOffset until eof. This reads historical evidence and never reruns the tool.',
     parameters: { ...z.toJSONSchema(archivedToolResultSchema), type: 'object' } as ToolDefinition['parameters'],
 };
 export function archivedToolResultDefinition(): ToolDefinition { return structuredClone(definition); }
@@ -26,7 +27,7 @@ export function archivedToolResultReference(message: ToolResultMessage, index: n
     const locator = archiveIndex !== undefined || !id.trim() || id.trim() !== id || id.length > 1000
         ? { messageIndex: archiveIndex ?? index } : { callId: id };
     return !['read_tool_result', 'read_output'].includes(message.toolName ?? '') && tools.some(tool => tool.name === 'read_tool_result')
-        ? `read_tool_result(${JSON.stringify({ ...locator, offset: 0 })})` : null;
+        ? `read_tool_result(${JSON.stringify({ ...locator, offset: 0, digest: toolResultDigest(message) })})` : null;
 }
 
 /** The host supplies only the current session's original transcript. */

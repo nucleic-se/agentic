@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Message, ToolResultMessage } from '../contracts/llm.js';
 import type { ToolCallResult } from '../contracts/tool-runtime.js';
 
@@ -35,7 +36,7 @@ export function readTextPage(text: string, offset = 0, limit = 8000) {
 }
 
 /** Read saved text with both source identities. The host supplies the authorized archive. */
-export function readArchivedToolResult(history: readonly Message[], reference: { messageIndex?: number; callId?: string; offset?: number }) {
+export function readArchivedToolResult(history: readonly Message[], reference: { messageIndex?: number; callId?: string; offset?: number; digest?: string }) {
     if ((reference.messageIndex === undefined) === (reference.callId === undefined)) throw new Error('Provide exactly one of messageIndex or callId');
     if (reference.callId !== undefined && (typeof reference.callId !== 'string' || !reference.callId.trim())) throw new Error('Invalid saved call ID');
     if (reference.messageIndex !== undefined && (!Number.isSafeInteger(reference.messageIndex) || reference.messageIndex < 0)) throw new RangeError('Invalid saved message index');
@@ -46,6 +47,8 @@ export function readArchivedToolResult(history: readonly Message[], reference: {
     if (matches.length !== 1) throw new Error('Saved tool call is missing or ambiguous in this task');
     const messageIndex = matches[0], source = history[messageIndex];
     if (!source || source.role !== 'tool_result') throw new Error('Saved tool result does not exist in this task');
+    if (reference.digest !== undefined && reference.digest !== toolResultDigest(source))
+        throw new Error('Saved tool result has changed');
     if (offset > source.content.length) throw new RangeError('Offset exceeds saved result');
     return { messageIndex, callId: source.toolCallId, toolName: source.toolName, isError: source.isError ?? false, ...readTextPage(source.content, offset) };
 }
@@ -78,4 +81,34 @@ export function presentToolResult(message: ToolResultMessage): ToolResultMessage
     const marker = '[Tool failed]\n';
     return { ...message, content: marker + message.content,
         ...(message.contentBlocks?.length ? { contentBlocks: [{ type: 'text' as const, text: marker }, ...message.contentBlocks] } : {}) };
+}
+
+/** Accumulate complete groups in order. Hosts return actual token savings and
+ * retain ownership of the provider representation and any hard budget policy. */
+export function batchToolPreviews(
+    groups: readonly { tokens: number; protected: boolean }[], budget: number, fixedTokens: number,
+    preview: (index: number, needed: number) => number,
+): void {
+    let used = fixedTokens, next = 0;
+    const target = Math.floor(budget * 5 / 8);
+    for (const [index, group] of groups.entries()) {
+        used += group.tokens;
+        if (used <= budget) continue;
+        while (next < index && used > target) {
+            const earlier = next++;
+            if (!groups[earlier].protected) used -= preview(earlier, used - target);
+        }
+    }
+}
+
+/** Bind generated locators to the saved result, even if a transcript is replaced. */
+export function toolResultDigest(source: ToolResultMessage): string {
+    return createHash('sha256').update(JSON.stringify([source.toolCallId, source.toolName,
+        source.isError ?? false, source.content])).digest('base64url');
+}
+
+export function previewToolResult(text: string, reference: string): string | null {
+    if (text.length <= 1200) return null;
+    const preview = projectToolOutput(text, reference, 1000);
+    return preview && preview + '\nPreview (not the full result). Read the saved result for historical evidence.';
 }

@@ -330,3 +330,20 @@ the existing tool result and appends an audit event atomically. It never dispatc
 a tool, resumes a run, changes input receipts or grants authority. Offline hosts
 must fence admission and own the store; running/waiting sessions are refused.
 `TurnLimitError.maxTurns` is the typed conversational-loop exhaustion contract.
+
+### Recoverable previews in other runtimes
+
+The harness exports `batchToolPreviews`, `previewToolResult` and `readTextPage`.
+Pass ordered, complete message groups with token estimates and protection flags,
+the input ceiling, and fixed system/tool overhead. The selector calls back on
+older unprotected groups under pressure. Return the actual token reduction
+from presenting eligible results. The soft target is five eighths of the
+input ceiling. The host still owns hard limits, tool admission, the current
+authorized transcript and all compaction decisions. Keep canonical messages
+unchanged. Never project recovery pages recursively.
+
+Generated archive references include a digest of the result identity and
+saved text. Preserve it when advancing the offset. A mismatched digest or an
+ambiguous call ID fails the read. A digest is an integrity check, never an
+authorization grant. Direct index and call ID reads without a digest still
+address the current transcript and cannot establish historical identity.

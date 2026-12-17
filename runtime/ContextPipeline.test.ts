@@ -406,7 +406,7 @@ it('previews older protected evidence before evicting history and leaves the lat
     expect(context.usage.totalTokens).toBeLessThanOrEqual(budget);
     expect(context.decisions.every(decision => decision.action !== 'dropped')).toBe(true);
     expect(context.messages[1]).toEqual(messages[1]);
-    expect(context.messages[3].content).toContain('read_tool_result({"callId":"read","offset":0})');
+    expect(context.messages[3].content).toContain('read_tool_result({"callId":"read","offset":0,"digest":"');
     expect(context.messages[5]).toEqual(messages[5]);
     expect(context.decisions.find(decision => decision.action === 'compressed')).toMatchObject({ protected: true, compression: 'referenced' });
     expect(messages).toEqual(original);

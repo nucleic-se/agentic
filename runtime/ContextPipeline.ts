@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { projectToolOutput, presentToolResult, repeatedResultIds } from './ToolOutput.js';
+import { batchToolPreviews, previewToolResult, projectToolOutput, presentToolResult, repeatedResultIds } from './ToolOutput.js';
 export { projectToolOutput } from './ToolOutput.js';
 import type { Message, ToolDefinition, ToolResultMessage } from '../contracts/llm.js';
 import type { ITokenCounter } from '../contracts/ITokenCounter.js';
@@ -460,12 +460,9 @@ export async function composeAgentContext(input: ContextCompositionInput, option
                 if (typeof reference !== 'string' || !reference.trim()) {
                     throw new ContextCompressionError('Tool result reference must be nonempty text or null');
                 }
-                let content = protectedResult || batchPreviews
-                    ? projectToolOutput(message.content, reference, 1000)
+                const content = batchPreviews ? previewToolResult(message.content, reference)
+                    : protectedResult ? projectToolOutput(message.content, reference, 1000)
                     : `[Earlier tool result; exact saved text: ${reference}]\nPreview (not the full result):\n${sourceText[messageIndex].slice(0, 400)}`;
-                if (content && batchPreviews) {
-                    content += '\nPreview (not the full result). Read the saved result for historical evidence.';
-                }
                 if (content === null || content.length >= message.content.length) {
                     continue;
                 }
@@ -493,23 +490,13 @@ export async function composeAgentContext(input: ContextCompositionInput, option
         }
     };
     if (batchPreviews && result.usage.totalTokens > budget) {
-        // Replay pressure at complete group boundaries. Appending a group then reproduces
-        // earlier selections without saving previews or carrying grants between requests.
-        let suffix = result.usage.messageTokens;
-        let next = 0;
-        for (const [index, item] of candidates.entries()) {
-            if (item.kind !== 'messages') continue;
-            suffix -= item.references ? groupTokens(item.group.messages) : item.originalTokens;
-            if (result.usage.totalTokens - suffix <= budget) continue;
-            // Aim for 3/8 free space, but never evict a group to meet this softer target.
-            const target = suffix + Math.floor(budget * 5 / 8);
-            while (next < index && result.usage.totalTokens > target) {
-                const earlier = candidates[next++];
-                if (earlier.kind === 'messages' && !earlier.protected) {
-                    referenceResults(earlier, false, () => result.usage.totalTokens <= target);
-                }
-            }
-        }
+        const groups = candidates.filter(item => item.kind === 'messages');
+        batchToolPreviews(groups.map(item => ({ tokens: item.originalTokens, protected: item.protected })),
+            budget, result.usage.totalTokens - result.usage.messageTokens, (index, needed) => {
+                const before = result.usage.totalTokens;
+                referenceResults(groups[index], false, () => before - result.usage.totalTokens >= needed);
+                return before - result.usage.totalTokens;
+            });
     }
     // Protection retains the group; recoverable text can still need a preview to fit.
     for (const item of candidates) {

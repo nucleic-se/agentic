@@ -50,3 +50,14 @@ it('rejects invalid, ambiguous and non-tool references instead of guessing a sou
     }
     expect(readArchivedToolResult(history, { messageIndex: 2 }).content).toBe('second');
 });
+
+it('shares batch pressure selection across hosts without touching protected or newest evidence', async () => {
+    const { batchToolPreviews } = await import('./ToolOutput.js');
+    const visited: number[] = [];
+    batchToolPreviews([0, 1, 2, 3].map(i => ({ tokens: 400, protected: i === 0 })), 1000, 0, (i, needed) => {
+        visited.push(i);
+        expect(needed).toBeGreaterThan(0);
+        return 350;
+    });
+    expect(visited).toEqual([1,2]);
+});

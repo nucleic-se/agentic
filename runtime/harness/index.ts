@@ -15,7 +15,7 @@ export type { HarnessSnapshot } from './inspection.js';
 
 export { rejectedCheckpoint, prepareCheckpointRepair, type RejectedCheckpoint, checkpointFromResponse, type CheckpointRejection, checkpointView, checkpointBoundary, checkpointRequest, prepareCheckpoint, type WorkingCheckpoint, type CheckpointSourceRange } from './checkpoint.js';
 
-export { toToolResultMessage, readArchivedToolResult, readTextPage } from '../ToolOutput.js';
+export { batchToolPreviews, previewToolResult, toToolResultMessage, readArchivedToolResult, readTextPage } from '../ToolOutput.js';
 export { readProjectInstructions, projectInstructionText, projectInstructionTargets, type ProjectInstruction } from './instructions.js';
 export { validateOperationResolution, applyOperationResolution, resolveSessionOperation, inspectSessionRecovery } from './resolution.js';
 export { memoryToolRuntime, sessionNoteSource, type NoteStore, type NoteSource, type NoteSourceQuery, type NoteSourceReader } from './memory.js';

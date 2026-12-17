@@ -20,7 +20,7 @@ it('presents recoverable maintenance evidence without rewriting requirements, de
     expect(projected.notes).toBe('Verification unfinished.');
     expect(projected.sources.slice(0, 2)).toEqual(original.slice(0, 2).map((m, index) => ({ index, ...m })));
     expect(projected.sources[2]).toMatchObject({ index: 2, role: 'tool_result', toolCallId: 'check', isError: true });
-    expect(projected.sources[2].content).toContain('read_tool_result({"callId":"check","offset":0})');
+    expect(projected.sources[2].content).toContain('read_tool_result({"callId":"check","offset":0,"digest":"');
     expect(projected.sources[2].content).not.toContain('Critical middle evidence');
     let restored = '', offset = 0;
     do {
