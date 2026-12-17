@@ -38,6 +38,7 @@ export interface PendingApproval extends PolicyContext {
 export interface InputReceipt {
     commandId: string;
     contentHash: string;
+    mode?: SubmitOptions['mode'];
     metadata: JsonValue;
     status: 'accepted' | 'running' | 'completed' | 'failed' | 'interrupted' | 'paused';
     runId?: string;
@@ -57,6 +58,8 @@ export interface SessionRecord {
     operations: Operation[];
     approvals: PendingApproval[];
     commandIds: string[];
+    /** Retry identity for commands submitted without a metadata receipt. */
+    untrackedInputs?: Array<{ commandId: string; contentHash: string; mode: NonNullable<SubmitOptions['mode']> }>;
     inputReceipts?: InputReceipt[];
     queue: Array<{ id: string; content: string; mode: 'steer' | 'enqueue' }>;
     usage: TokenUsage;

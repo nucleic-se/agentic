@@ -360,6 +360,7 @@ class HarnessSessionClient implements SessionClient {
             };
             delete child.activeRunId;
             delete child.pause;
+            delete child.untrackedInputs;
             delete child.error;
             await this.roles.store.create(child);
             this.notify({ sessionId: child.id, type: 'changed', revision: 0 });
@@ -373,38 +374,53 @@ class HarnessSessionClient implements SessionClient {
     async submit(id: string, content: string, options: SubmitOptions) {
         this.assertAdmission();
         if (typeof content !== 'string' || !content.trim() || content.length > 32000) throw new Error('Message must contain 1–32000 characters');
-        assertId(options.commandId);
-        if (options.mode && options.mode !== 'steer' && options.mode !== 'enqueue' && options.mode !== 'context') throw new Error('Invalid delivery mode');
+        const { commandId, mode = 'enqueue' } = options;
+        assertId(commandId);
+        if (mode !== 'steer' && mode !== 'enqueue' && mode !== 'context') throw new Error('Invalid delivery mode');
         const metadata = structuredClone(options.metadata);
-        const contentHash = createHash('sha256').update(content.trim()).digest('hex');
-        let accepted = false;
-        await this.change(id, 'input.accepted', record => {
-            this.checkRunnable(record, true);
-            const prior = record.inputReceipts?.find(receipt => receipt.commandId === options.commandId);
-            if (prior) {
-                if (prior.contentHash !== contentHash || !isDeepStrictEqual(prior.metadata, metadata))
-                    throw new Error('Input command ID was reused with different content or metadata');
-                accepted = prior.status === 'paused' && record.status === 'paused' && record.commandIds.includes(prior.commandId);
-                return;
-            }
-            if (record.commandIds.includes(options.commandId)) return;
-            if (metadata !== undefined) (record.inputReceipts ??= []).push({
-                commandId: options.commandId, contentHash, metadata, status: 'accepted',
-            });
-            if (options.mode === 'context') {
-                if (record.activeRunId) throw new Error('Cannot ingest context during an active run');
-                record.commandIds.push(options.commandId);
-                record.messages.push({ role: 'user', content: content.trim() });
-                const receipt = record.inputReceipts?.at(-1);
-                if (receipt?.commandId === options.commandId) { receipt.status = 'completed'; receipt.response = ''; }
-                return;
-            }
-            record.commandIds.push(options.commandId);
-            record.queue.push({ id: options.commandId, content: content.trim(), mode: options.mode ?? 'enqueue' });
-            accepted = true;
-            if (record.title === 'New session') record.title = content.trim().slice(0, 80);
-        }, { commandId: options.commandId, ...(metadata === undefined ? {} : { contentHash, metadata }) });
-        if (accepted && !this.runs.has(id)) this.launch(id);
+        const text = content.trim();
+        const contentHash = createHash('sha256').update(text).digest('hex');
+        let launch = false;
+        const replay = Symbol('input replay');
+        try {
+            await this.change(id, 'input.accepted', record => {
+                this.checkRunnable(record, true);
+                const prior = record.inputReceipts?.find(receipt => receipt.commandId === commandId);
+                if (prior || record.commandIds.includes(commandId)) {
+                    // Older sessions can lack the hash or mode. Compare only recorded evidence.
+                    const identity = prior ?? record.untrackedInputs?.find(input => input.commandId === commandId);
+                    if ((identity && identity.contentHash !== contentHash) ||
+                        (identity?.mode !== undefined && identity.mode !== mode) ||
+                        !isDeepStrictEqual(prior?.metadata, metadata)) {
+                        throw new Error('Input command ID was reused with different content, metadata or delivery mode');
+                    }
+                    launch = prior?.status === 'paused' && record.status === 'paused' && record.commandIds.includes(commandId);
+                    // Leave the journal and revision untouched on an idempotent retry.
+                    throw replay;
+                }
+                const contextOnly = mode === 'context';
+                if (contextOnly && record.activeRunId) throw new Error('Cannot ingest context during an active run');
+                record.commandIds.push(commandId);
+                if (metadata === undefined) {
+                    (record.untrackedInputs ??= []).push({ commandId, contentHash, mode });
+                } else {
+                    (record.inputReceipts ??= []).push({
+                        commandId, contentHash, mode, metadata,
+                        ...(contextOnly ? { status: 'completed', response: '' } : { status: 'accepted' }),
+                    });
+                }
+                if (contextOnly) {
+                    record.messages.push({ role: 'user', content: text });
+                    return;
+                }
+                record.queue.push({ id: commandId, content: text, mode });
+                launch = true;
+                if (record.title === 'New session') record.title = text.slice(0, 80);
+            }, { commandId, ...(metadata === undefined ? {} : { contentHash, metadata }) });
+        } catch (error) {
+            if (error !== replay) throw error;
+        }
+        if (launch && !this.runs.has(id)) this.launch(id);
     }
     async resume(id: string) {
         this.assertAdmission();

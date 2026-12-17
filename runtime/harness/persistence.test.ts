@@ -134,3 +134,24 @@ it('atomically retains input metadata, rejects conflicting retries, and carries 
     expect(reopened.provider.turn).not.toHaveBeenCalled();
     expect((await reopened.client.get(fork.id)).inputReceipts).toEqual(saved.inputReceipts);
 });
+
+it('distinguishes replay from acceptance and checks delivery identity after reopen', async () => {
+    const path = await databasePath();
+    const first = await compose(path, []);
+    const { id } = await first.client.create();
+    const plain = { commandId: 'plain', mode: 'context' as const };
+    const tracked = { ...plain, commandId: 'tracked', metadata: null };
+    await first.client.submit(id, 'one', plain);
+    await first.client.submit(id, 'two', tracked);
+    await first.client.close();
+    const { client, provider } = await compose(path, []);
+    await client.submit(id, ' one ', plain);
+    await client.submit(id, 'two', tracked);
+    await expect(client.submit(id, 'changed', plain)).rejects.toThrow('reused');
+    await expect(client.submit(id, 'one', { ...plain, metadata: null })).rejects.toThrow('reused');
+    await expect(client.submit(id, 'one', { commandId: 'plain' })).rejects.toThrow('reused');
+    await expect(client.submit(id, 'two', { ...tracked, mode: 'enqueue' })).rejects.toThrow('reused');
+    expect((await client.events(id)).filter(e => e.type === 'input.accepted')).toHaveLength(2);
+    expect((await client.get(id)).messages).toHaveLength(2);
+    expect(provider.turn).not.toHaveBeenCalled();
+});
