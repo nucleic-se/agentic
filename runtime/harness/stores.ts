@@ -2,6 +2,7 @@ import { sessionSummary } from './session-summary.js';
 import { openSqlite, type SqliteDatabase as Database } from '../sqlite.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { hostname } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import type { SessionEvent, SessionRecord, SessionStore, SessionPage, SessionSummary } from './types.js';
@@ -51,11 +52,28 @@ export class MemorySessionStore implements SessionStore {
     async close(): Promise<void> { this.closed = true; }
 }
 
+// Diagnostic evidence only. A different timestamp cannot authorize taking a live lock.
+async function ownerBirth(pid: number): Promise<string | undefined> {
+    try {
+        if (process.platform === 'linux') {
+            const stat = await readFile(`/proc/${pid}/stat`, 'utf8');
+            // Field 22, after the parenthesized process name which may itself contain spaces.
+            const ticks = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+            if (ticks && /^\d+$/.test(ticks)) return `linux:${ticks}`;
+        }
+        if (process.platform === 'darwin') {
+            return execFileSync('/bin/ps', ['-p', String(pid), '-o', 'lstart='], {
+                env: { LC_ALL: 'C', TZ: 'UTC' }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+            }).trim() || undefined;
+        }
+    } catch { /* Process metadata may be unavailable to this host. */ }
+}
+
 /** Local-machine exclusive ownership. Ambiguous or foreign owners fail closed. */
 async function acquire(path: string): Promise<() => Promise<void>> {
     const lock = `${path}.lock`;
     const token = randomUUID();
-    const owner = { pid: process.pid, hostname: hostname(), token };
+    const owner = { pid: process.pid, hostname: hostname(), token, birth: await ownerBirth(process.pid) };
     try { await mkdir(lock, { mode: 0o700 }); }
     catch (error) {
         if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
@@ -66,7 +84,13 @@ async function acquire(path: string): Promise<() => Promise<void>> {
         let alive = true;
         try { process.kill(previous.pid, 0); }
         catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') alive = false; }
-        if (alive) throw new Error('Session store already has a live owner');
+        if (alive) {
+            const birth = previous.birth && await ownerBirth(previous.pid);
+            if (birth && previous.birth !== birth) {
+                throw new Error('Session store owner start time changed (possible PID reuse); inspect the lock before recovery');
+            }
+            throw new Error('Session store already has a live owner');
+        }
         // A claimant inside the stale directory prevents two recoverers removing a new lock.
         try { await mkdir(`${lock}/reclaim`); }
         catch { throw new Error('Session store lock recovery is already in progress'); }

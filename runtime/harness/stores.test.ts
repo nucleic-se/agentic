@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -130,3 +130,17 @@ describe('SQLite durability and ownership', () => {
         await store.create(record()); expect(await store.list()).toHaveLength(1);
     });
 });
+
+it.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')(
+    'reports possible PID reuse without reclaiming a live PID or changing the lock', async () => {
+        const file = await path();
+        const ownerFile = `${file}.lock/owner.json`;
+        const store = await createSqliteSessionStore(file);
+        stores.push(store);
+        const owner = JSON.parse(await readFile(ownerFile, 'utf8'));
+        expect(owner.birth).toBeTruthy();
+        const mismatched = JSON.stringify({ ...owner, birth: 'different start time' });
+        await writeFile(ownerFile, mismatched);
+        await expect(createSqliteSessionStore(file)).rejects.toThrow('possible PID reuse');
+        expect(await readFile(ownerFile, 'utf8')).toBe(mismatched);
+    });
