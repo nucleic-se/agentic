@@ -43,8 +43,10 @@ assemble context
 If any executable call is invalid, none of the executable calls run. The model
 receives a validation result for the invalid call and synthetic skipped results
 for otherwise valid calls, then may correct the batch on the next turn.
-The kernel also rejects an oversized proposed batch before validation or policy;
-the default ceiling is 16 calls and callers may lower it explicitly.
+Set `maxToolCallsPerTurn` to reject oversized batches before validation or
+policy evaluation. Omitting it leaves the batch size unlimited. The exported
+`DEFAULT_MAX_TOOL_CALLS_PER_TURN` constant provides the historical value of 16
+for callers that explicitly choose it.
 
 Policy is fail closed:
 

@@ -101,9 +101,18 @@ that should be journaled without entering the visible conversation. `append()`
 is for explicit additional loop notes.
 
 Model operation records are independent of turns, allowing several model calls
-before tools. The host currently limits a run to 40 model calls, 100 proposed tool
-calls, and 16 calls per tool batch; the reference loop also defaults to 20 turns.
-Usage is recorded, but these counters are not a monetary budget implementation.
+before tools. Hosts can configure `maxModelCalls`, `maxToolCalls`,
+`maxToolCallsPerBatch` and `timeoutMs` through session `limits`. Omitted limits
+are unbounded. The reference loop has no implicit 20-turn stop. Direct users of
+the shared tool executor set `maxToolCallsPerTurn` for a batch ceiling.
+Usage counters do not enforce a monetary budget.
+
+Use a distinct `commandId` for each logical input. A retry must match the
+trimmed text, metadata and delivery mode (default `enqueue`). Exact retries
+do not create another `input.accepted` event. Retrying a paused command with
+a receipt can continue its own paused session. Older records can lack a
+content hash or mode, so only recorded fields can be checked. Forks keep
+historical receipts, but a child run cannot complete a parent's paused input.
 
 The SQLite adapter lazily loads `node:sqlite`, falling back to separately installed
 `better-sqlite3` if the built-in module is unavailable. The library's Node minimum
@@ -111,10 +120,18 @@ remains 20.18.1. For the durable demo, Node 22.13+ avoids the SQLite flag needed
 earlier Node 22 versions. Built-in SQLite first appeared in Node 22.5.
 [Node SQLite history](https://nodejs.org/api/sqlite.html)
 
+The SQLite store records the local owner's PID, hostname and token. On Linux
+and macOS it also records process start information when available. A live PID
+with a different start time raises a possible PID reuse error. The lock stays
+in place. Before manual recovery, stop admission, verify that no writer can
+access the database, and preserve the database, WAL, shared memory and lock
+files together. If ownership remains uncertain, leave the lock in place.
+
 On restart, unfinished operations become `unknown`, active approvals are
 invalidated, and missing tool-result messages receive explicit interruption
-results. Unknown tool outcomes block further execution and forks. The host does
-not blindly replay them. After inspecting the external outcome, call
+results. Unknown tool outcomes block further execution and forks by default.
+Hosts that opt into `unknownToolOutcomes: 'isolate'` can accept independent
+new input while exact repeats remain blocked. Forks still require reconciliation. After inspecting the external outcome, call
 `SessionClient.resolveOperation` with the current session revision, evidence, and
 the observed tool result. This journals the resolution and corrects the
 model-visible result; it does not verify the evidence or retry the tool. Once all
