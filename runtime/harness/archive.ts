@@ -23,6 +23,9 @@ export function validateArchivedToolResult(args: Record<string, unknown>): ToolC
 
 /** Reference original results only when the composition can retrieve them. Never shorten a retrieval page recursively. */
 export function archivedToolResultReference(message: ToolResultMessage, index: number, tools: readonly ToolDefinition[], archiveIndex?: number): string | null {
+    // A native presentation already has its own exact source. Wrapping it would
+    // promise recovery of a preview and obscure the original paging contract.
+    if (message.content.startsWith('[Tool output preview; exact saved text: ')) return null;
     const id = message.toolCallId;
     const locator = archiveIndex !== undefined || !id.trim() || id.trim() !== id || id.length > 1000
         ? { messageIndex: archiveIndex ?? index } : { callId: id };

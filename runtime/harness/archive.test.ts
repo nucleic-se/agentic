@@ -42,3 +42,11 @@ it('rejects stale generated references after a transcript replacement even if bo
         expect((await replaced.call('read_tool_result', args, host)).ok).toBe(false);
     }
 });
+
+it('leaves already projected native output attached to its original reader', async () => {
+    const { archivedToolResultReference, archivedToolResultDefinition } = await import('./archive.js');
+    const { projectToolOutput } = await import('../ToolOutput.js');
+    const content = projectToolOutput('x'.repeat(8000), 'read_output({"id":"example"})', 4000)!;
+    expect(archivedToolResultReference({ role:'tool_result', toolName:'shell_run', toolCallId:'one', content },
+        1, [archivedToolResultDefinition()])).toBeNull();
+});
