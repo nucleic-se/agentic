@@ -36,6 +36,20 @@ function fixture() {
     } });
     return { history, execution, request: { messages: history, maxTokens: 64, cacheScope: 'session' } };
 }
+it('reads the task usage snapshot once when selecting a checkpoint', async () => {
+    const { request, execution } = fixture();
+    let reads = 0;
+    await checkpointContextLifecycle({ maxTokens: 64 }).prepare({ request }, {
+        async prepareModel(input, options) {
+            const handle = await execution.prepareModel(input, options);
+            return {
+                get request() { return handle.request; },
+                get report() { reads++; return handle.report; },
+            };
+        },
+    });
+    expect(reads).toBe(1);
+});
 it('swaps checkpoint maintenance for direct source selection using the same preparation boundary', async () => {
     const { request, execution, history } = fixture();
     const original = structuredClone(history);

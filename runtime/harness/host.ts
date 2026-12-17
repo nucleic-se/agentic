@@ -2,7 +2,6 @@ import type { PolicyContext } from '../../contracts/IToolPolicy.js';
 import { sessionSummary } from './session-summary.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { ContextStep } from './context-lifecycle.js';
-import type { PreparedHarnessModel } from './execution.js';
 import { toToolResultMessage } from '../ToolOutput.js';
 import { applyOperationResolution, validateOperationResolution } from './resolution.js';
 import { createHash, randomUUID } from 'node:crypto';
@@ -181,12 +180,16 @@ class HarnessSessionClient implements SessionClient {
             if (usage[key] !== undefined) record.usage[key] = (record.usage[key] ?? 0) + usage[key];
         }
     }
-    private async executeModelEffect(id: string, runId: string, request: TurnRequest, signal: AbortSignal,
-        options: { projection?: 'conversation' | 'none'; maintenance?: MaintenanceOptions; prepared?: PreparedHarnessModel; contextStep?: ContextStep } = {}): Promise<TurnResponse> {
+    private async executeModelEffect(id: string, runId: string, signal: AbortSignal,
+        options: { projection?: 'conversation' | 'none'; maintenance?: MaintenanceOptions } &
+            ({ request: TurnRequest; contextStep?: never } | { contextStep: ContextStep })): Promise<TurnResponse> {
         signal.throwIfAborted();
-        const input = { ...request, cacheScope: request.cacheScope ?? `${this.fingerprint}:${id}`, tools: request.tools ?? this.roles.tools.tools() };
         const operationId = randomUUID();
-        const prepared = options.prepared ?? await this.execution.prepareModel(input, { signal });
+        const prepared = options.contextStep ? options.contextStep.prepared : await this.execution.prepareModel({
+            ...options.request,
+            cacheScope: options.request.cacheScope ?? `${this.fingerprint}:${id}`,
+            tools: options.request.tools ?? this.roles.tools.tools(),
+        }, { signal });
         const report = prepared.report;
         return this.execution.dispatchModel(prepared, {
             operationId, signal, stream: !options.maintenance && options.contextStep?.kind !== 'maintenance',
@@ -275,8 +278,8 @@ class HarnessSessionClient implements SessionClient {
             }, { prepareModel: (request, options) => this.execution.prepareModel(request, { ...options, signal }) });
             admit();
             try {
-                const response = await this.executeModelEffect(id, runId, step.prepared.request, signal, {
-                    prepared: step.prepared, contextStep: step,
+                const response = await this.executeModelEffect(id, runId, signal, {
+                    contextStep: step,
                     ...(step.kind === 'task' && maintenance ? { maintenance } : {}),
                 });
                 if (step.kind === 'task') return response;
@@ -514,7 +517,7 @@ class HarnessSessionClient implements SessionClient {
                     modelCount++;
                 }, options);
             } else {
-                await this.executeModelEffect(id, runId, request, signal, { maintenance: options });
+                await this.executeModelEffect(id, runId, signal, { request, maintenance: options });
             }
             signal.throwIfAborted();
             return await this.change(id, 'maintenance.completed', record => {
@@ -627,10 +630,13 @@ class HarnessSessionClient implements SessionClient {
                     delete receipt.error;
                 }
             });
+            // Like input replay, an empty poll must leave the journal untouched. Select under the submit lock.
+            const emptyQueue = Symbol('empty queue');
             const takeQueued = async (mode: 'steer' | 'enqueue'): Promise<Message[]> => {
                 const picked: Message[] = [];
                 await this.change(id, 'input.delivered', record => {
                     const selected = record.queue.filter(item => item.mode === mode);
+                    if (!selected.length) throw emptyQueue;
                     record.queue = record.queue.filter(item => item.mode !== mode);
                     for (const item of selected) {
                         picked.push({ role: 'user', content: item.content });
@@ -638,6 +644,8 @@ class HarnessSessionClient implements SessionClient {
                         if (receipt) { receipt.status = 'running'; receipt.runId = runId; }
                     }
                     record.messages.push(...picked);
+                }).catch(error => {
+                    if (error !== emptyQueue) throw error;
                 });
                 return picked;
             };
@@ -669,7 +677,7 @@ class HarnessSessionClient implements SessionClient {
                         if (this.roles.context.lifecycle && options?.projection !== 'none')
                             return this.requestConversation(id, runId, request, signal, admit);
                         admit();
-                        return this.executeModelEffect(id, runId, request, signal, { projection: options?.projection });
+                        return this.executeModelEffect(id, runId, signal, { request, projection: options?.projection });
                     },
                 },
                 tools: {

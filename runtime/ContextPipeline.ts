@@ -500,8 +500,9 @@ export async function composeAgentContext(input: ContextCompositionInput, option
             if (result.usage.totalTokens <= budget) {
                 break;
             }
-            const compressed: Message[] = [];
-            const compressMessage = options.compressMessage ?? (options.referenceToolResult ? () => null : compressToolResult);
+            if (options.referenceToolResult && !options.compressMessage) continue;
+            const compressMessage = options.compressMessage ?? compressToolResult;
+            let compressed: Message[] | undefined;
             for (const [offset, message] of item.group.messages.entries()) {
                 const referenced = item.references?.some(reference => reference.messageIndex === item.group.firstIndex + offset);
                 const replacement = referenced ? null : await compressMessage(structuredClone(message));
@@ -511,8 +512,12 @@ export async function composeAgentContext(input: ContextCompositionInput, option
                         || !isDeepStrictEqual(protectedShape(message), protectedShape(replacement)))) {
                     throw new ContextCompressionError('Message compression may change text only; identity, provenance, protection, tool calls and media must remain unchanged');
                 }
-                compressed.push(replacement === null ? message : structuredClone(replacement));
+                if (replacement !== null) {
+                    compressed ??= item.group.messages.slice();
+                    compressed[offset] = structuredClone(replacement);
+                }
             }
+            if (!compressed) continue;
             const before = item.group.messages;
             item.group.messages = compressed;
             const trial = render();

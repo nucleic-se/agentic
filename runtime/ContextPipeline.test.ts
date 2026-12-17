@@ -17,6 +17,20 @@ const counter: ITokenCounter = {
 };
 const tools: ToolDefinition[] = [{ name: 'inspect', description: 'Inspect a workspace', parameters: { type: 'object', properties: { path: { type: 'string' } } } }];
 
+it('avoids recounting the whole prompt when compressors decline every message', async () => {
+    const messages = Array.from({ length: 20 }, (_, i) => ({ role: 'assistant' as const, content: String(i).padStart(2, '0') }));
+    const countMessages = vi.fn(counter.countTokensForMessages);
+    const compressMessage = vi.fn(() => null);
+    const result = await composeAgentContext({ messages, tokenBudget: 76 }, {
+        tokenCounter: { ...counter, countTokensForMessages: countMessages }, compressMessage, minRecentGroups: 0,
+    });
+    expect(result.messages).toEqual(messages.slice(1));
+    expect(result.usage.totalTokens).toBe(76);
+    expect(compressMessage).toHaveBeenCalledTimes(messages.length);
+    // One eviction and unchanged trials should require only a few passes.
+    expect(countMessages.mock.calls.length).toBeLessThan(8 * messages.length);
+});
+
 it('renders copyable tool source identities within the budget without changing archived content', async () => {
     const messages: import('../contracts/llm.js').Message[] = [
         { role: 'assistant', content: '', toolCalls: [{ id: 'opaque|provider-id', name: 'read', args: {} }] },

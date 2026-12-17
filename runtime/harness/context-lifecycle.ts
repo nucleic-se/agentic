@@ -107,8 +107,9 @@ export function checkpointContextLifecycle(configuration: Pick<CheckpointRequest
         if (!selected) {
             const view = checkpointView(request.messages, state.checkpoint, suffix, config);
             prepared ??= await execution.prepareModel({ ...request, messages: view.messages });
-            if (!prepared.report) throw new Error('Checkpoint strategy requires a context usage report');
-            selected = await prepareCheckpoint(execution, request.messages, view, prepared.report, {
+            const report = prepared.report;
+            if (!report) throw new Error('Checkpoint strategy requires a context usage report');
+            selected = await prepareCheckpoint(execution, request.messages, view, report, {
                 ...config, force: state.forceCheckpoint, previous: state.checkpoint, notes, cacheScope, tools: request.tools,
             });
             if (!selected && state.forceCheckpoint) throw new Error('Provider overflow cannot be recovered: no eligible source prefix to compact');

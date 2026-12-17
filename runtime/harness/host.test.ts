@@ -23,6 +23,31 @@ async function settled(client: SessionClient, id: string) {
     return client.get(id);
 }
 describe('empty harness and effects', () => {
+    it('journals only actual deliveries and drains steering before queued input in the same run', async () => {
+        const config = setup();
+        const client = await createHarness().compose(config);
+        try {
+            const { id } = await client.create();
+            const seen: string[][] = [];
+            config.provider.turn = async request => {
+                seen.push(request.messages.filter(m => m.role === 'user').map(m => String(m.content)));
+                if (seen.length === 1) {
+                    for (const mode of ['enqueue', 'steer'] as const)
+                        await client.submit(id, mode, { commandId: mode, mode, metadata: {} });
+                }
+                return answer;
+            };
+            await client.submit(id, 'first', { commandId: 'first', metadata: {} });
+            const record = await client.wait(id);
+            expect(record.status).toBe('idle');
+            expect(seen).toEqual([['first'], ['first', 'steer'], ['first', 'steer', 'enqueue']]);
+            expect(record.queue).toEqual([]);
+            expect(record.inputReceipts?.map(r => r.status)).toEqual(['completed', 'completed', 'completed']);
+            const events = await client.events(id);
+            expect(events.filter(e => e.type === 'run.started')).toHaveLength(1);
+            expect(events.filter(e => e.type === 'input.delivered')).toHaveLength(3);
+        } finally { await client.close(); }
+    });
     it('journals the decoded wire request between model intent and completion', async () => {
         const config = setup();
         const request = { url: 'https://provider.example/responses', body: { input: [], parallel_tool_calls: true } };
