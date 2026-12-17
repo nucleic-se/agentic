@@ -359,6 +359,7 @@ class HarnessSessionClient implements SessionClient {
                 ...(parent.inputReceipts ? { inputReceipts: structuredClone(parent.inputReceipts.filter(receipt => receipt.status !== 'accepted')) } : {}),
             };
             delete child.activeRunId;
+            delete child.pause;
             delete child.error;
             await this.roles.store.create(child);
             this.notify({ sessionId: child.id, type: 'changed', revision: 0 });
@@ -383,7 +384,7 @@ class HarnessSessionClient implements SessionClient {
             if (prior) {
                 if (prior.contentHash !== contentHash || !isDeepStrictEqual(prior.metadata, metadata))
                     throw new Error('Input command ID was reused with different content or metadata');
-                accepted = prior.status === 'paused' && record.status === 'paused';
+                accepted = prior.status === 'paused' && record.status === 'paused' && record.commandIds.includes(prior.commandId);
                 return;
             }
             if (record.commandIds.includes(options.commandId)) return;
@@ -602,7 +603,13 @@ class HarnessSessionClient implements SessionClient {
                 record.activeRunId = runId;
                 delete record.error;
                 delete record.pause;
-                for (const receipt of record.inputReceipts ?? []) if (receipt.status === 'paused') { receipt.status = 'running'; receipt.runId = runId; delete receipt.error; }
+                // Forks retain historical receipts, but only own commands accepted in the child.
+                for (const receipt of record.inputReceipts ?? []) {
+                    if (receipt.status !== 'paused' || !record.commandIds.includes(receipt.commandId)) continue;
+                    receipt.status = 'running';
+                    receipt.runId = runId;
+                    delete receipt.error;
+                }
             });
             const takeQueued = async (mode: 'steer' | 'enqueue'): Promise<Message[]> => {
                 const picked: Message[] = [];

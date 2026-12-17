@@ -394,3 +394,26 @@ it.each([false, true])('keeps the host stopped after a caught unknown effect (re
         expect(config.provider.turn).not.toHaveBeenCalled();
     } finally { await client.close(); }
 });
+
+it('keeps inherited paused receipts historical when a child runs and resumes', async () => {
+    const config = setup([proposal, proposal, answer, answer]);
+    const client = await createHarness().compose({ ...config, limits: { maxModelCalls: 1 } });
+    try {
+        const parent = await client.create();
+        const original = { commandId: 'original', metadata: {} };
+        await client.submit(parent.id, 'first', original);
+        const paused = await client.wait(parent.id);
+        expect(paused.status).toBe('paused');
+        const child = await client.fork(parent.id);
+        await client.submit(child.id, 'second', { commandId: 'second', metadata: {} });
+        expect((await client.wait(child.id)).status).toBe('paused');
+        await client.submit(child.id, 'first', original);
+        expect((await client.wait(child.id)).status).toBe('paused');
+        await client.resume(child.id);
+        const done = await client.wait(child.id);
+        expect(done.inputReceipts?.[0]).toEqual(paused.inputReceipts?.[0]);
+        expect(done.inputReceipts?.[1]).toMatchObject({ status: 'completed', response: 'done' });
+        expect(child.pause).toBeUndefined();
+        expect(await client.get(parent.id)).toEqual(paused);
+    } finally { await client.close(); }
+});
