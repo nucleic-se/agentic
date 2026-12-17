@@ -85,11 +85,14 @@ export function checkpointContextLifecycle(configuration: Pick<CheckpointRequest
         let state = checkpointState(input.state);
         const cacheScope = request.cacheScope === undefined ? undefined : `${request.cacheScope}:checkpoint`;
         let prepared: PreparedHarnessModel | undefined;
+        const prepareView = (view: ReturnType<typeof checkpointView>) =>
+            execution.prepareModel({ ...request, messages: view.messages },
+                view.sourceIndexes.some((source, i) => source !== i) ? { sourceIndexes: view.sourceIndexes } : undefined);
         let validated: CheckpointSourceRange | undefined;
         if (state.candidate) {
             const { sourceRange, attempt, ...checkpoint } = state.candidate;
             try {
-                prepared = await execution.prepareModel({ ...request, messages: checkpointView(request.messages, checkpoint, suffix, config).messages });
+                prepared = await prepareView(checkpointView(request.messages, checkpoint, suffix, config));
                 validated = sourceRange;
                 state = { kind: 'checkpoint', checkpoint, ...(state.forceCheckpoint ? { forceCheckpoint: true } : {}) };
             } catch (error) {
@@ -106,7 +109,7 @@ export function checkpointContextLifecycle(configuration: Pick<CheckpointRequest
         }) : undefined;
         if (!selected) {
             const view = checkpointView(request.messages, state.checkpoint, suffix, config);
-            prepared ??= await execution.prepareModel({ ...request, messages: view.messages });
+            prepared ??= await prepareView(view);
             const report = prepared.report;
             if (!report) throw new Error('Checkpoint strategy requires a context usage report');
             selected = await prepareCheckpoint(execution, request.messages, view, report, {

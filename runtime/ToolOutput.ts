@@ -1,6 +1,17 @@
 import type { Message, ToolResultMessage } from '../contracts/llm.js';
 import type { ToolCallResult } from '../contracts/tool-runtime.js';
 
+// A call ID may be reused across responses. Only unique IDs can locate an exact result.
+export function repeatedResultIds(history: readonly Message[]): Set<string> {
+    const seen = new Set<string>(), repeated = new Set<string>();
+    for (const message of history) {
+        if (message.role !== 'tool_result') continue;
+        if (seen.has(message.toolCallId)) repeated.add(message.toolCallId);
+        seen.add(message.toolCallId);
+    }
+    return repeated;
+}
+
 function splitsSurrogatePair(text: string, index: number): boolean {
     return /[\uD800-\uDBFF]/.test(text[index - 1] ?? '') && /[\uDC00-\uDFFF]/.test(text[index] ?? '');
 }

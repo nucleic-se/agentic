@@ -144,6 +144,8 @@ export interface ContextStrategy {
     assemble(messages: Message[], signal: AbortSignal, options?: {
         tools?: ToolDefinition[];
         reservedOutputTokens?: number;
+        /** Original transcript positions for a projected view. Null entries are transient. */
+        sourceIndexes?: readonly (number | null)[];
         /** Narrows the composition ceiling for this preparation; includes reserved output. */
         tokenBudget?: number;
         /** Overrides the normal system instruction and must participate in budgeting. */

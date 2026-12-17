@@ -25,6 +25,8 @@ export interface HarnessPreparationOptions extends Pick<ProviderCallOptions, 'si
     contextTokenBudget?: number;
     /** Reject a context strategy that removes or rewrites any supplied source message. */
     preserveMessages?: boolean;
+    /** Original transcript positions for a projected view. Null entries are transient. */
+    sourceIndexes?: readonly (number | null)[];
 }
 
 function validateReport(report: ContextReport | undefined, outputTokens: number) {
@@ -87,6 +89,7 @@ export function createHarnessExecution(roles: HarnessExecutionRoles) {
             }
             const context = await roles.context.assemble(structuredClone(source.messages), signal, {
                 tools: structuredClone(source.tools ?? []),
+                ...(options.sourceIndexes ? { sourceIndexes: [...options.sourceIndexes] } : {}),
                 ...(ceiling === undefined ? {} : { tokenBudget: ceiling }),
                 ...(source.system === undefined ? {} : { system: source.system }),
                 ...(source.maxTokens === undefined ? {} : { reservedOutputTokens: source.maxTokens }),

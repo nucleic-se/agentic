@@ -71,3 +71,54 @@ it('the default recovers oversized human history through checkpoints, including 
     expect(repaired).toBe(true);
     expect(history).toEqual(original);
 });
+
+it('keeps pressure previews stable across appended groups and rechecks archive access', async () => {
+    const { agentContext } = await import('./agent-context.js');
+    const { archivedToolResultDefinition } = await import('./archive.js');
+    const signal = new AbortController().signal;
+    const tools = [archivedToolResultDefinition()];
+    const history: Message[] = Array.from({ length: 7 }, (_, i): Message[] => [
+        { role: 'assistant', content: '', toolCalls: [{ id: String(i), name: 'read', args: {} }] },
+        { role: 'tool_result', toolName: 'read', toolCallId: String(i), content: 'a'.repeat(3200) + 'end' + i },
+    ]).flat();
+    const original = structuredClone(history);
+    const stable = agentContext('', 5100);
+    const { budgetedContext } = await import('./context.js');
+    const normal = budgetedContext('', 5100, { includeToolCallIds: true, protectUserMessages: 'latest', referenceToolResult: () => null });
+    const first = history.slice(0, 12);
+    const prepared = await stable.assemble(first, signal, { tools });
+    const next = await stable.assemble(history, signal, { tools });
+    expect(prepared.messages).toHaveLength(first.length);
+    expect(next.messages.slice(0, first.length)).toEqual(prepared.messages);
+    expect(prepared.messages[1].content).toContain('read_tool_result');
+    expect(prepared.messages[1].content).toContain('historical');
+    expect(prepared.messages[1].content).toContain('end0');
+    expect(next.report!.usage.totalTokens).toBeLessThanOrEqual(5100);
+    expect(await stable.assemble(history, signal)).toEqual(await normal.assemble(history, signal));
+    expect(await stable.assemble(history.slice(0, 4), signal, { tools }))
+        .toEqual(await normal.assemble(history.slice(0, 4), signal, { tools }));
+    expect(history).toEqual(original);
+});
+
+it('addresses reused tool IDs in the original transcript even behind a checkpoint', async () => {
+    const { agentContext } = await import('./agent-context.js');
+    const { archivedToolResultDefinition } = await import('./archive.js');
+    const { createHarnessExecution } = await import('./execution.js');
+    const { readArchivedToolResult } = await import('../ToolOutput.js');
+    const context = agentContext('', 2600);
+    const execution = createHarnessExecution({ context, provider: {
+        turn: async () => { throw Error('unexpected dispatch'); }, structured: async () => { throw Error('unused'); },
+    } });
+    const messages: Message[] = ['old', 'current'].flatMap(label => [
+        { role: 'assistant' as const, content: '', toolCalls: [{ id: 'same', name: 'read', args: {} }] },
+        { role: 'tool_result' as const, toolName: 'read', toolCallId: 'same', content: label.repeat(5000) },
+    ]);
+    const request = { messages, tools: [archivedToolResultDefinition()] };
+    for (const state of [undefined, { kind: 'checkpoint', checkpoint: { through: 2, text: 'Previous work' } }]) {
+        const step = await context.lifecycle!.prepare({ request, state }, execution);
+        expect(step.kind).toBe('task');
+        const text = step.prepared.request.messages.at(-1)!.content;
+        const args = JSON.parse(text.match(/read_tool_result\((.+?)\)/)![1]);
+        expect(readArchivedToolResult(messages, args).content).toBe(messages[3].content.slice(0, 8000));
+    }
+});

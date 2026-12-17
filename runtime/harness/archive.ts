@@ -21,9 +21,12 @@ export function validateArchivedToolResult(args: Record<string, unknown>): ToolC
 }
 
 /** Reference original results only when the composition can retrieve them. Never shorten a retrieval page recursively. */
-export function archivedToolResultReference(message: ToolResultMessage, _index: number, tools: readonly ToolDefinition[]): string | null {
+export function archivedToolResultReference(message: ToolResultMessage, index: number, tools: readonly ToolDefinition[], archiveIndex?: number): string | null {
+    const id = message.toolCallId;
+    const locator = archiveIndex !== undefined || !id.trim() || id.trim() !== id || id.length > 1000
+        ? { messageIndex: archiveIndex ?? index } : { callId: id };
     return !['read_tool_result', 'read_output'].includes(message.toolName ?? '') && tools.some(tool => tool.name === 'read_tool_result')
-        ? `read_tool_result(${JSON.stringify({ callId: message.toolCallId, offset: 0 })})` : null;
+        ? `read_tool_result(${JSON.stringify({ ...locator, offset: 0 })})` : null;
 }
 
 /** The host supplies only the current session's original transcript. */

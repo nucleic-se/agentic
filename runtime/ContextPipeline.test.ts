@@ -431,3 +431,15 @@ it.each([0, 1, 3])('keeps the same recent conversation when %s pinned status mes
     expect(result.usage.totalTokens).toBe(tokenBudget);
     expect(result.decisions.find(decision => decision.id === 'messages:0')).toMatchObject({ action: 'dropped', protected: false });
 });
+
+it('never spends protected or high priority evidence just to make spare room', async () => {
+    const messages: Message[] = ['pinned', 'important', 'ordinary'].flatMap(id => [
+        { role: 'assistant' as const, content: '', toolCalls: [{ id, name: 'read', args: {} }] },
+        { role: 'tool_result' as const, toolName: 'read', toolCallId: id, content: 'x'.repeat(4000) },
+    ]);
+    const result = await composeAgentContext({ messages, tokenBudget: 2900 }, {
+        minRecentGroups: 0, scoreGroup: (_, i) => [Infinity, 10, 0][i],
+        referenceToolResult: m => 'read(' + m.toolCallId + ')',
+    });
+    expect(result.decisions.map(d => d.action)).toEqual(['kept', 'kept', 'compressed']);
+});

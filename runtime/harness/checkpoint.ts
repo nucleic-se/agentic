@@ -1,6 +1,6 @@
 import { ContextBudgetExceededError } from '../PromptEngine.js';
 import type { Message, ToolDefinition, ToolResultMessage, TurnResponse } from '../../contracts/llm.js';
-import { projectToolOutput } from '../ToolOutput.js';
+import { projectToolOutput, repeatedResultIds } from '../ToolOutput.js';
 import type { HarnessExecution, HarnessPreparationOptions, PreparedHarnessModel } from './execution.js';
 import type { ContextReport } from '../../contracts/IAgentContextAssembler.js';
 
@@ -22,7 +22,7 @@ export interface CheckpointEvidencePresentation {
     maxToolResultCharacters: number;
     /** Return null unless the current task can retrieve the exact original result.
      * Must be deterministic for a given message, index and tool grant. */
-    referenceToolResult(message: ToolResultMessage, index: number, tools: readonly ToolDefinition[]): string | null;
+    referenceToolResult(message: ToolResultMessage, index: number, tools: readonly ToolDefinition[], archiveIndex?: number): string | null;
 }
 function humanRequirements(history: readonly Message[], protectUserMessages: 'all' | 'latest' = 'all') {
     const requirements = history.flatMap((message, index) => message.role === 'user' && (message.provenance ?? 'human') === 'human'
@@ -184,9 +184,11 @@ function indexedSources(history: readonly Message[], start: number, end: number,
     presentation?: CheckpointEvidencePresentation, tools: readonly ToolDefinition[] = []) {
     if (presentation && (!Number.isSafeInteger(presentation.maxToolResultCharacters) || presentation.maxToolResultCharacters < 1))
         throw new RangeError('maxToolResultCharacters must be a positive safe integer');
+    const repeated = presentation && repeatedResultIds(history);
     return history.slice(start, end).map((message, offset) => {
         if (presentation && message.role === 'tool_result' && !message.contentBlocks?.length && message.content.length > presentation.maxToolResultCharacters) {
-            const reference = presentation.referenceToolResult(structuredClone(message), start + offset, structuredClone(tools));
+            const reference = presentation.referenceToolResult(structuredClone(message), start + offset, structuredClone(tools),
+                repeated?.has(message.toolCallId) ? start + offset : undefined);
             if (reference !== null) {
                 if (typeof reference !== 'string' || !reference.trim()) throw new TypeError('Tool result reference must be nonempty text or null');
                 const content = projectToolOutput(message.content, reference, presentation.maxToolResultCharacters);

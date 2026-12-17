@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { projectToolOutput, presentToolResult } from './ToolOutput.js';
+import { projectToolOutput, presentToolResult, repeatedResultIds } from './ToolOutput.js';
 export { projectToolOutput } from './ToolOutput.js';
 import type { Message, ToolDefinition, ToolResultMessage } from '../contracts/llm.js';
 import type { ITokenCounter } from '../contracts/ITokenCounter.js';
@@ -17,6 +17,8 @@ export class ContextCompressionError extends Error {
 
 export interface ContextCompositionInput {
     messages: readonly Message[];
+    /** Original transcript positions for a projected view. Null entries are transient. */
+    sourceIndexes?: readonly (number | null)[];
     system?: string;
     sections?: readonly PromptSection[];
     tools?: readonly ToolDefinition[];
@@ -50,7 +52,7 @@ export interface ContextCompositionOptions extends ContextTokenOptions {
      * groups may retain recoverable previews, oldest first, to preserve history.
      * Return null when the source cannot be recovered with the current tool grants.
      * The host must preserve the original message at this index. */
-    referenceToolResult?(message: ToolResultMessage, messageIndex: number, tools: readonly ToolDefinition[]): string | null;
+    referenceToolResult?(message: ToolResultMessage, messageIndex: number, tools: readonly ToolDefinition[], archiveIndex?: number): string | null;
     scoreGroup?(messages: readonly Message[], groupIndex: number): number;
     /** Add protection to the built-in sticky-message rule. */
     protectMessage?(message: Message, messageIndex: number): boolean;
@@ -383,6 +385,13 @@ export async function composeAgentContext(input: ContextCompositionInput, option
             usage
         };
     };
+    let repeated: Set<string> | undefined;
+    function referenceFor(message: ToolResultMessage, index: number) {
+        const source = input.sourceIndexes?.[index];
+        if (input.sourceIndexes && source == null) return null;
+        const archiveIndex = source ?? ((repeated ??= repeatedResultIds(input.messages)).has(message.toolCallId) ? index : undefined);
+        return options.referenceToolResult!(structuredClone(message), index, structuredClone(tools), archiveIndex);
+    }
     if (options.maxToolResultCharacters !== undefined) {
         integer(options.maxToolResultCharacters, 'maxToolResultCharacters', 1);
         if (!options.referenceToolResult) {
@@ -398,7 +407,7 @@ export async function composeAgentContext(input: ContextCompositionInput, option
                     continue;
                 }
                 const messageIndex = item.group.firstIndex + offset;
-                const reference = options.referenceToolResult(structuredClone(message), messageIndex, structuredClone(tools));
+                const reference = referenceFor(message, messageIndex);
                 if (reference === null) {
                     continue;
                 }
@@ -428,6 +437,9 @@ export async function composeAgentContext(input: ContextCompositionInput, option
         }
     }
     let result = render();
+    // A caller-defined priority order or compressor takes precedence over chronological batching.
+    const batchPreviews = options.referenceToolResult && !options.scoreGroup && !options.compressMessage
+        && options.maxToolResultCharacters === undefined;
     const referenceResults = (item: Candidate & { kind: 'messages' }, protectedResult = false, fits = () => result.usage.totalTokens <= budget) => {
         if (options.referenceToolResult) {
             for (const [offset, message] of item.group.messages.entries()) {
@@ -441,14 +453,19 @@ export async function composeAgentContext(input: ContextCompositionInput, option
                 }
                 const messageIndex = item.group.firstIndex + offset;
                 const existing = item.references?.find(reference => reference.messageIndex === messageIndex);
-                const reference = existing?.reference ?? options.referenceToolResult(structuredClone(message), messageIndex, structuredClone(tools));
+                const reference = existing?.reference ?? referenceFor(message, messageIndex);
                 if (reference === null) {
                     continue;
                 }
                 if (typeof reference !== 'string' || !reference.trim()) {
                     throw new ContextCompressionError('Tool result reference must be nonempty text or null');
                 }
-                const content = protectedResult ? projectToolOutput(message.content, reference, 1000) : `[Earlier tool result; exact saved text: ${reference}]\nPreview (not the full result):\n${sourceText[messageIndex].slice(0, 400)}`;
+                let content = protectedResult || batchPreviews
+                    ? projectToolOutput(message.content, reference, 1000)
+                    : `[Earlier tool result; exact saved text: ${reference}]\nPreview (not the full result):\n${sourceText[messageIndex].slice(0, 400)}`;
+                if (content && batchPreviews) {
+                    content += '\nPreview (not the full result). Read the saved result for historical evidence.';
+                }
                 if (content === null || content.length >= message.content.length) {
                     continue;
                 }
@@ -475,6 +492,25 @@ export async function composeAgentContext(input: ContextCompositionInput, option
             }
         }
     };
+    if (batchPreviews && result.usage.totalTokens > budget) {
+        // Replay pressure at complete group boundaries. Appending a group then reproduces
+        // earlier selections without saving previews or carrying grants between requests.
+        let suffix = result.usage.messageTokens;
+        let next = 0;
+        for (const [index, item] of candidates.entries()) {
+            if (item.kind !== 'messages') continue;
+            suffix -= item.references ? groupTokens(item.group.messages) : item.originalTokens;
+            if (result.usage.totalTokens - suffix <= budget) continue;
+            // Aim for 3/8 free space, but never evict a group to meet this softer target.
+            const target = suffix + Math.floor(budget * 5 / 8);
+            while (next < index && result.usage.totalTokens > target) {
+                const earlier = candidates[next++];
+                if (earlier.kind === 'messages' && !earlier.protected) {
+                    referenceResults(earlier, false, () => result.usage.totalTokens <= target);
+                }
+            }
+        }
+    }
     // Protection retains the group; recoverable text can still need a preview to fit.
     for (const item of candidates) {
         if (render(true).usage.totalTokens <= budget) {
