@@ -456,3 +456,20 @@ it('avoids extra token passes for protected history that already fits', async ()
     // Initial group estimates and final rendering suffice for unchanged history.
     expect(countMessages.mock.calls.length).toBeLessThanOrEqual(2 * messages.length);
 });
+
+it('counts changed previews without recounting the whole conversation for each result', async () => {
+    const messages: Message[] = Array.from({ length: 32 }, (_, i) => String(i)).flatMap(id => [
+        { role: 'assistant' as const, content: '', toolCalls: [{ id, name: 'inspect', args: {} }] },
+        { role: 'tool_result' as const, toolName: 'inspect', toolCallId: id, content: 'abc '.repeat(1000) },
+    ]);
+    const countMessages = vi.fn(counter.countTokensForMessages);
+    const input = { messages, tools, system: 'Review evidence', tokenBudget: 52000, reservedOutputTokens: 512 };
+    const result = await composeAgentContext(input, {
+        tokenCounter: { ...counter, countTokensForMessages: countMessages }, includeToolCallIds: true,
+        referenceToolResult: m => 'read(' + m.toolCallId + ')',
+    });
+    expect(result.decisions.filter(d => d.compression === 'referenced').length).toBeGreaterThan(20);
+    expect(result.messages).toHaveLength(messages.length);
+    expect(result.usage).toEqual(estimateContextTokens({ ...input, messages: result.messages }, { tokenCounter: counter }));
+    expect(countMessages.mock.calls.length).toBeLessThan(6 * messages.length);
+});

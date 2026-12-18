@@ -466,13 +466,15 @@ export async function composeAgentContext(input: ContextCompositionInput, option
                 if (content === null || content.length >= message.content.length) {
                     continue;
                 }
-                item.group.messages[offset] = { ...message, content };
-                const trial = render();
-                if (trial.usage.totalTokens >= result.usage.totalTokens) {
-                    item.group.messages[offset] = message;
-                    continue;
-                }
-                result = trial;
+                // Previews precede eviction, so source and rendered positions still align.
+                // Message accounting is additive, including any tool-call label.
+                const replacement = { ...message, content };
+                const saved = groupTokens([message]) - groupTokens([replacement]);
+                if (saved <= 0) continue;
+                item.group.messages[offset] = replacement;
+                result.messages[messageIndex] = presentMessages([replacement])[0];
+                result.usage.messageTokens -= saved;
+                result.usage.totalTokens -= saved;
                 item.action = 'compressed';
                 item.reason = 'budget';
                 item.compression ??= 'referenced';
@@ -505,9 +507,9 @@ export async function composeAgentContext(input: ContextCompositionInput, option
         for (const item of candidates) {
             if (minimum.usage.totalTokens <= budget) break;
             if (item.protected && item.kind === 'messages') {
-                const before = result;
+                const before = result.usage.totalTokens;
                 referenceResults(item, true, () => render(true).usage.totalTokens <= budget);
-                if (before !== result) minimum = render(true);
+                if (before !== result.usage.totalTokens) minimum = render(true);
             }
         }
         if (minimum.usage.totalTokens > budget) {
