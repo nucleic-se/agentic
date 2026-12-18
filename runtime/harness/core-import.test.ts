@@ -31,3 +31,15 @@ it('imports the empty host without optional packages and excludes addon modules 
         for (const file of seen) expect(file).not.toMatch(/\/(tools|providers|ui)\/|\/(coding|preset|defaults)\.js$/);
     } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+it('keeps native public declarations independent of optional Pi packages', () => {
+    const dist = fileURLToPath(new URL('../../dist/', import.meta.url));
+    const roots = ['index', 'runtime/harness/index', 'runtime/harness/core', 'providers/index']
+        .map(name => join(dist, name + '.d.ts'));
+    const program = ts.createProgram(roots, { module: ts.ModuleKind.NodeNext, types: [], noLib: true });
+    for (const root of roots) expect(program.getSourceFile(root)).toBeDefined();
+    const dependencies = program.getSourceFiles()
+        .filter(file => file.fileName.startsWith(dist) && file.text.includes('@earendil-works/pi-'))
+        .map(file => file.fileName);
+    expect(dependencies).toEqual([]);
+});

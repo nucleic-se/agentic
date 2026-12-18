@@ -8,7 +8,11 @@ const answer = (content: string): TurnResponse => ({message:{role:'assistant',co
 for (const mode of ['recover', 'repeat', 'transport', 'maintenance', 'no-prefix', 'no-checkpoint'] as const) it(`handles provider overflow: ${mode}`, async () => {
     let tasks=0, summaries=0, tools=0;
     const store = new MemorySessionStore();
-    const client = await createHarness().compose({extensions:[{id:'test',version:'1',apiVersion:1,roles:{
+    const observations: unknown[] = [];
+    const client = await createHarness().compose({onObservation(event, id) {
+        observations.push([event,id]);
+        throw new Error('monitor unavailable');
+    },extensions:[{id:'test',version:'1',apiVersion:1,roles:{
         store:()=>store, context:()=>agentContext('Rules', 16000, {checkpointMaxTokens:128, checkpointing:mode !== 'no-checkpoint'}), loop:()=>conversationalLoop(),
         policy:()=>({evaluate:async()=>({kind:'allow' as const})}),
         tools:()=>({tools:()=>[],validate:(_name,args)=>({ok:true,args}),call:async()=>{tools++;return {ok:true,content:'effect'};}}),
@@ -32,6 +36,8 @@ for (const mode of ['recover', 'repeat', 'transport', 'maintenance', 'no-prefix'
         expect(tasks).toBe(mode==='recover'||mode==='repeat'?2:1);
         expect(summaries).toBe(['transport','no-prefix','no-checkpoint'].includes(mode)?0:1);
         expect(tools).toBe(0);
+        const purposes = ['task', ...(summaries ? ['context'] : []), ...(tasks === 2 ? ['task'] : [])];
+        expect(observations).toEqual(purposes.map(purpose => [{ type: 'model.dispatch', purpose }, session.id]));
         expect(record.messages.slice(0,history.length)).toEqual(history);
         expect(record.messages.filter(m=>m.content==='Current requirement')).toHaveLength(1);
         if(mode!=='transport')expect(record.operations[0]).toMatchObject({status:'failed',output:{kind:'context_overflow'}});

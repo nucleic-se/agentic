@@ -8,27 +8,29 @@ import type { ILLMProvider, TurnResponse } from '../../contracts/llm.js';
 const clients: SessionClient[] = [];
 afterEach(async () => { await Promise.all(clients.splice(0).map(client => client.close())); });
 const answer: TurnResponse = { message: { role: 'assistant', content: 'summary' }, stopReason: 'end_turn', usage: { inputTokens: 3, outputTokens: 2, cacheReadTokens: 1, reasoningTokens: 1, totalTokens: 5, costUsd: 0.01 } };
-async function setup(options: { store?: MemorySessionStore; provider?: ILLMProvider; budget?: number } = {}) {
+async function setup(options: { store?: MemorySessionStore; provider?: ILLMProvider; budget?: number; preview?: boolean } = {}) {
     const store = options.store ?? new MemorySessionStore();
     const provider: ILLMProvider = options.provider ?? { turn: vi.fn(async () => structuredClone(answer)), structured: async () => { throw new Error('unused'); }, embed: async () => [] };
-    const client = await createHarness().compose({ extensions: [{ id: 'test', version: '1', apiVersion: 1, roles: {
+    const observed = vi.fn(async () => { throw new Error('offline'); });
+    const client = await createHarness().compose({ onObservation: observed, extensions: [{ id: 'test', version: '1', apiVersion: 1, roles: {
         store: () => store, provider: () => provider, loop: () => conversationalLoop(),
-        context: () => options.budget ? budgetedContext('ordinary', options.budget) : fullHistoryContext('ordinary'),
+        context: () => options.budget ? budgetedContext('ordinary', options.budget, options.preview ? { referenceToolResult: () => 'read(private)' } : {}) : fullHistoryContext('ordinary'),
         tools: () => ({ tools: () => [], validate: (_name, args) => ({ ok: true as const, args }), call: async () => ({ ok: true, content: 'ok' }) }),
         policy: () => ({ evaluate: async () => ({ kind: 'allow' as const }) }),
     } }] });
     clients.push(client);
     const created = await client.create();
     const initial = await client.replaceMessages(created.id, created.revision, [{ role: 'user', content: 'original history' }]);
-    return { store, provider, client, initial };
+    return { store, provider, client, initial, observed };
 }
 const maintenance = { system: 'Summarize the session', maxTokens: 20, project: (response: TurnResponse) => [{ role: 'user' as const, content: response.message.content }] };
 
 describe('journaled maintenance', () => {
     it('atomically commits receipt, all usage fields and replacement through the shared model service', async () => {
-        const { client, initial, provider } = await setup();
+        const { client, initial, provider, observed } = await setup();
         const result = await client.maintain(initial.id, maintenance);
         expect(result.status).toBe('idle');
+        expect(observed.mock.calls).toEqual([[{type:'model.dispatch', purpose:'maintenance'}, initial.id]]);
         expect(result.messages).toEqual([{ role: 'user', content: 'summary' }]);
         expect(result.usage).toEqual(answer.usage);
         expect(result.operations[0]).toMatchObject({ kind: 'model', status: 'completed', dispatched: true, output: answer });
@@ -168,4 +170,19 @@ it('uses checkpoint evidence for manual maintenance without streaming internal s
     const events = await client.events(session.id);
     const replacement = events.find(e => e.type === 'model.completed' && (e.data as { previousMessages?: unknown })?.previousMessages);
     expect(replacement?.data).toMatchObject({ previousMessages: history });
+});
+
+it('reports only numeric preview totals before the task dispatch', async () => {
+    const { client, initial, observed } = await setup({ budget: 2000, preview: true });
+    await client.replaceMessages(initial.id, initial.revision, [
+        { role: 'assistant', content: '', toolCalls: [{ id: 'tool', name: 'inspect', args: {} }] },
+        { role: 'tool_result', toolCallId: 'tool', content: 'private'.repeat(5000) },
+    ]);
+    await client.submit(initial.id, 'inspect', { commandId: 'input' });
+    const result = await client.wait(initial.id);
+    expect(result.status).toBe('idle');
+    expect(observed.mock.calls).toEqual([
+        [{ type: 'context.previews', count: 1, estimatedTokensSaved: expect.any(Number) }, initial.id],
+        [{ type: 'model.dispatch', purpose: 'task' }, initial.id],
+    ]);
 });

@@ -7,6 +7,7 @@ Agentic's empty host installs no tools, provider, context policy, storage or UI.
 | `@nucleic-se/agentic/harness/core` | Empty host, driver composition and execution contracts |
 | `@nucleic-se/agentic/harness/loops` | Conversational and planning loops |
 | `@nucleic-se/agentic/harness/context` | Full-history and budgeted context strategies |
+| `@nucleic-se/agentic/runtime/pi` | Optional Pi context hook and active-branch result paging |
 | `@nucleic-se/agentic/coding` | Coding tools, context and default composition |
 | `@nucleic-se/agentic/skills` | Explicit skills snapshot and read tool |
 | `@nucleic-se/agentic/delegation` | Bounded read-only workers using fresh sessions |
@@ -14,6 +15,73 @@ Agentic's empty host installs no tools, provider, context policy, storage or UI.
 | `@nucleic-se/agentic/harness/terminal` | Detachable interactive terminal |
 
 The existing `/harness` entry point remains a compatibility facade and includes the coding preset. Use `/harness/core` for the narrow dependency graph. Importing an addon does not discover files, launch a browser, acquire credentials or start a UI. Browser libraries are not Agentic dependencies.
+
+## Native and external runtimes
+
+The native harness and API-key providers work without Pi. The optional
+subscription providers use the separate `@earendil-works/pi-ai` peer.
+Selecting those providers does not select a Pi execution loop. A host that
+embeds the Pi coding runtime installs and owns its SDK, session manager and
+compaction. No Pi coding SDK is installed by Agentic.
+
+Use the `RuntimeObservation` type from `@nucleic-se/agentic/harness/core`
+to share content-free metrics across runtime adapters. Native session
+compositions can pass `onObservation(event, sessionId)` alongside
+`extensions`. Route by session locally. Keep identifiers out of metrics.
+The callback runs inline and its returned promise is never awaited. Keep it
+cheap. Observer failures do not change execution or persisted receipts.
+
+- Native `model.dispatch` follows successful intent admission and identifies
+  a task, automatic context maintenance (`context`), or explicit maintenance.
+  It records the provider call boundary, not a network or billing receipt.
+- Native `context.previews` precedes task dispatch when the prepared report
+  includes retained references. The estimated reduction is gross per request.
+- External adapters can report `turn.started` when only the logical turn is
+  known and `compaction.completed` when automatic compaction succeeds.
+  A turn can stop before dispatch. Avoid counting both as provider calls.
+
+For audit or replay, use the session journal. Observations do not carry
+messages, tool arguments, saved result references or provider credentials.
+
+## Optional Pi context integration
+
+Use the SDK already owned by the application. This entry point imports no Pi
+packages and starts no execution loop. It accepts a session with Pi's
+`agent.transformContext`, `sessionManager`, model and active tool interfaces.
+Install once per new authorized session, after SDK setup. The hook awaits any
+prior transform and returns a model-facing copy only when text is shortened.
+
+```ts
+import { installPiPreviews, piArchiveName, readPiToolResult } from '@nucleic-se/agentic/runtime/pi';
+
+// Before session creation, reserve piArchiveName and register the reader
+// only if the host explicitly grants it. Reject tool name collisions.
+// In its execute callback, use the manager captured for this session.
+const page = readPiToolResult(manager, args, () => isAuthorized(manager), signal);
+
+// After session creation, only for the same explicit grant:
+if (grantedTools.includes(piArchiveName)) {
+    installPiPreviews(session, {
+        estimateTokens, // from the host's SDK
+        reserveTokens: () => settings.getCompactionReserveTokens(),
+    });
+}
+```
+
+The two snippets of logic run at different lifecycle points. The host must
+validate the reader schema, reject additional properties and enforce its
+identity, approval and admission checks on every invocation. A wildcard
+alone grants no access. Never accept a session or branch selector from a
+caller. The only arguments are `entryId`, `digest` and optional `offset`.
+Return the page as JSON. Continue at `nextOffset` until `eof`. Pages hold
+up to 8,000 UTF-16 code units and never split a surrogate pair.
+
+Only matching single-text results in the current branch qualify. Recent
+batches, errors, images, SDK-truncated results and reader pages stay intact.
+A compacted summary can lose the locator. An unavailable or changed source
+fails closed. Granting access can expose past evidence from tools no longer
+enabled. On revocation remove the tool and reopen with the reviewed profile.
+Keep session persistence, provider conversion and compaction in Pi.
 
 ## Skills
 

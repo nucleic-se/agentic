@@ -181,3 +181,19 @@ describe('shared model execution', () => {
         expect(records[0].modelResponse).toEqual(response().message);
     });
 });
+
+it('observes only admitted dispatches and isolates telemetry failures', async () => {
+    const transport = provider();
+    const onDispatch = vi.fn(() => { throw new Error('offline'); });
+    const controller = new AbortController();
+    await expect(executeModelTurn(transport, request, {
+        onDispatch, onIntent: () => { throw new Error('refused'); },
+    })).rejects.toThrow('refused');
+    await expect(executeModelTurn(transport, request, {
+        onDispatch, signal: controller.signal, onIntent: () => controller.abort(),
+    })).rejects.toThrow();
+    expect(onDispatch).not.toHaveBeenCalled();
+    await expect(executeModelTurn(transport, request, { onDispatch })).resolves.toEqual(response());
+    expect(onDispatch).toHaveBeenCalledTimes(1);
+    expect(transport.turn).toHaveBeenCalledTimes(1);
+});

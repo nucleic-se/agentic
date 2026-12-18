@@ -43,6 +43,10 @@
       "types": "./dist/runtime/index.d.ts",
       "import": "./dist/runtime/index.js"
     },
+    "./runtime/pi": {
+      "types": "./dist/runtime/pi.d.ts",
+      "import": "./dist/runtime/pi.js"
+    },
     "./kernel": {
       "types": "./dist/kernel.d.ts",
       "import": "./dist/kernel.js"

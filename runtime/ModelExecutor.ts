@@ -33,6 +33,8 @@ export interface ModelExecutionOptions<Request, Response> extends ProviderCallOp
     requireComplete?: boolean;
 }
 export interface ModelTurnOptions extends ModelExecutionOptions<TurnRequest, TurnResponse> {
+    /** Best-effort notification at provider dispatch after successful intent admission. */
+    onDispatch?(): void | Promise<void>;
     /** Defaults to true when onDelta is supplied; falls back to turn if streaming is absent. */
     stream?: boolean;
     onDelta?(text: string): void | Promise<void>;
@@ -169,6 +171,9 @@ export async function executeModelTurn(provider: ILLMProvider, request: TurnRequ
     try {
         const response = await execute('turn', request, options, async (input, callOptions) => {
             try {
+                if (options.onDispatch) {
+                    try { Promise.resolve(options.onDispatch()).catch(() => {}); } catch { /* telemetry only */ }
+                }
                 return (options.stream ?? Boolean(options.onDelta)) && provider.streamTurn
                     ? await provider.streamTurn(input, delta, callOptions)
                     : await provider.turn(input, callOptions);

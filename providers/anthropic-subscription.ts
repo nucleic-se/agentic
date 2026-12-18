@@ -1,7 +1,7 @@
 import { presentToolResult } from '../runtime/ToolOutput.js';
 import { createHash } from 'node:crypto';
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
-import { stream, type AnthropicEffort, type AnthropicThinkingDisplay } from '@earendil-works/pi-ai/api/anthropic-messages';
+import { stream } from '@earendil-works/pi-ai/api/anthropic-messages';
 import type { AssistantMessage as NativeMessage, Context, Model } from '@earendil-works/pi-ai';
 import { LLMProtocolError, type AssistantMessage, type ILLMProvider, type ProviderCallOptions,
     type StructuredRequest, type StructuredResponse, type TurnRequest, type TurnResponse, type TokenUsage,
@@ -17,8 +17,9 @@ export interface AnthropicSubscriptionProviderOptions {
     fetch?: typeof fetch;
     thinkingEnabled?: boolean;
     thinkingBudgetTokens?: number;
-    effort?: AnthropicEffort;
-    thinkingDisplay?: AnthropicThinkingDisplay;
+    // Keep provider selection usable without resolving the optional SDK's declarations.
+    effort?: 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+    thinkingDisplay?: 'summarized' | 'omitted';
     /** Final decoded request body, after backend normalization; excludes authentication headers. */
     onRequest?: (request: ProviderRequestObservation) => void | Promise<void>;
 }

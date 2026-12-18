@@ -80,6 +80,14 @@ export interface SessionEvent {
     timestamp: number;
     data?: unknown;
 }
+/** Content-free observations. A runtime turn may stop before provider dispatch. */
+export type RuntimeObservation = Readonly<
+    | { type: 'turn.started' }
+    | { type: 'model.dispatch'; purpose: 'task' | 'context' | 'maintenance' }
+    | { type: 'context.previews'; count: number; estimatedTokensSaved: number }
+    | { type: 'compaction.completed' }
+>;
+
 export interface SessionUpdate {
     sessionId: string;
     type: 'changed' | 'delta';

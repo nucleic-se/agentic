@@ -443,3 +443,16 @@ it('never spends protected or high priority evidence just to make spare room', a
     });
     expect(result.decisions.map(d => d.action)).toEqual(['kept', 'kept', 'compressed']);
 });
+
+it('avoids extra token passes for protected history that already fits', async () => {
+    const messages = Array.from({ length: 20 }, () => ({ role: 'user' as const, content: 'abc' }));
+    const countMessages = vi.fn(counter.countTokensForMessages);
+    const result = await composeAgentContext({ messages, tokenBudget: 100 }, {
+        tokenCounter: { ...counter, countTokensForMessages: countMessages }, protectUserMessages: 'all',
+    });
+    expect(result.messages).toEqual(messages);
+    expect(result.usage.totalTokens).toBe(100);
+    expect(result.decisions.every(d => d.protected && d.tokens?.retained === 5)).toBe(true);
+    // Initial group estimates and final rendering suffice for unchanged history.
+    expect(countMessages.mock.calls.length).toBeLessThanOrEqual(2 * messages.length);
+});

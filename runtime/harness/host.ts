@@ -12,7 +12,7 @@ import { createHarnessExecution } from './execution.js';
 import { commitJournalTransition } from '../ExecutionJournal.js';
 import type { ExecutionLimits } from '../ExecutionOptions.js';
 import { ExecutionLimitExceededError } from '../ExecutionOptions.js';
-import type { OperationResolution, SessionPage } from './types.js';
+import type { OperationResolution, RuntimeObservation, SessionPage } from './types.js';
 import type { Extension, HarnessRoles, RoleName, SessionClient, SessionRecord, SessionUpdate, SessionEvent, LoopServices, PendingApproval, SubmitOptions, MaintenanceOptions } from './types.js';
 
 const REQUIRED: RoleName[] = ['store', 'loop', 'context', 'provider', 'tools', 'policy'];
@@ -46,6 +46,8 @@ function reconcileInterruptedMessages(record: SessionRecord) {
 
 interface SessionComposition {
     extensions: Extension[];
+    /** Synchronous notification, never awaited or journaled. Session id is for local routing. */
+    onObservation?(event: RuntimeObservation, sessionId: string): void | Promise<void>;
     limits?: ExecutionLimits;
     /** Keep uncertain effects fenced while admitting new input; never resumes the failed run. */
     unknownToolOutcomes?: 'block' | 'isolate';
@@ -63,7 +65,7 @@ function compose<Roles extends object, Client extends HarnessClient>(
         roles: REQUIRED,
         dispose: { store: store => store.close(), tools: tools => tools.close?.() },
         async start(roles, extensions) {
-            const client = new HarnessSessionClient(roles, extensions, limits, options.unknownToolOutcomes ?? 'block');
+            const client = new HarnessSessionClient(roles, extensions, limits, options.unknownToolOutcomes ?? 'block', options.onObservation);
             try {
                 await client.recover();
                 return client;
@@ -90,7 +92,8 @@ class HarnessSessionClient implements SessionClient {
     private closePromise?: Promise<void>;
     private readonly fingerprint: string;
     private readonly execution;
-    constructor(private readonly roles: HarnessRoles, private readonly extensions: Extension[], private readonly limits: ExecutionLimits, private readonly unknownToolOutcomes: 'block' | 'isolate') {
+    constructor(private readonly roles: HarnessRoles, private readonly extensions: Extension[], private readonly limits: ExecutionLimits, private readonly unknownToolOutcomes: 'block' | 'isolate',
+        private readonly onObservation?: SessionComposition['onObservation']) {
         this.execution = createHarnessExecution(roles);
         this.fingerprint = compositionFingerprint(extensions);
     }
@@ -191,8 +194,25 @@ class HarnessSessionClient implements SessionClient {
             tools: options.request.tools ?? this.roles.tools.tools(),
         }, { signal });
         const report = prepared.report;
+        const purpose = options.contextStep?.kind === 'maintenance' ? 'context' : options.maintenance ? 'maintenance' : 'task';
+        const observer = this.onObservation;
+        const onDispatch = observer && (() => {
+            const emit = (event: RuntimeObservation) => {
+                try { Promise.resolve(observer(event, id)).catch(() => {}); } catch { /* telemetry only */ }
+            };
+            if (purpose === 'task' && report) {
+                let count = 0, estimatedTokensSaved = 0;
+                for (const decision of report.decisions) {
+                    if (decision.action === 'dropped' || !decision.references?.length) continue;
+                    count += decision.references.length;
+                    if (decision.tokens) estimatedTokensSaved += decision.tokens.original - decision.tokens.retained;
+                }
+                if (count) emit({ type: 'context.previews', count, estimatedTokensSaved });
+            }
+            emit({ type: 'model.dispatch', purpose });
+        });
         return this.execution.dispatchModel(prepared, {
-            operationId, signal, stream: !options.maintenance && options.contextStep?.kind !== 'maintenance',
+            operationId, signal, onDispatch, stream: !options.maintenance && options.contextStep?.kind !== 'maintenance',
             ...(options.maintenance ? { requireComplete: true, allowToolCalls: false } : {}),
             onDelta: text => this.notify({ sessionId: id, runId, operationId, type: 'delta', text }),
             onRequest: async request => {
@@ -207,7 +227,7 @@ class HarnessSessionClient implements SessionClient {
                     requestRef: { sessionId: id, sequence: record.revision + 1 },
                     createdAt: intent.startedAt,
                 });
-            }, { operationId, request: intent.request, ...(report ? { contextReport: report } : {}), purpose: options.contextStep?.kind === 'maintenance' ? 'context' : options.maintenance ? 'maintenance' : 'task', ...(options.contextStep ? { contextMetadata: options.contextStep.metadata } : {}) }).then(() => undefined),
+            }, { operationId, request: intent.request, ...(report ? { contextReport: report } : {}), purpose, ...(options.contextStep ? { contextMetadata: options.contextStep.metadata } : {}) }).then(() => undefined),
             onOutcome: async outcome => {
                 const completed = outcome.outcome === 'completed' || outcome.outcome === 'partial';
                 const data: Record<string, unknown> = { operationId, outcome: outcome.outcome, dispatched: outcome.dispatched, durationMs: outcome.durationMs };

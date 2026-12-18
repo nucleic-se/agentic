@@ -498,18 +498,21 @@ export async function composeAgentContext(input: ContextCompositionInput, option
                 return before - result.usage.totalTokens;
             });
     }
-    // Protection retains the group; recoverable text can still need a preview to fit.
-    for (const item of candidates) {
-        if (render(true).usage.totalTokens <= budget) {
-            break;
+    // Message costs are additive. Removing sections can retokenize the system
+    // prompt, so still check the protected subset when that text may change.
+    if (result.usage.totalTokens > budget || sections.some(section => !sectionProtected(section))) {
+        let minimum = render(true);
+        for (const item of candidates) {
+            if (minimum.usage.totalTokens <= budget) break;
+            if (item.protected && item.kind === 'messages') {
+                const before = result;
+                referenceResults(item, true, () => render(true).usage.totalTokens <= budget);
+                if (before !== result) minimum = render(true);
+            }
         }
-        if (item.protected && item.kind === 'messages') {
-            referenceResults(item, true, () => render(true).usage.totalTokens <= budget);
+        if (minimum.usage.totalTokens > budget) {
+            throw new ContextBudgetExceededError(budget, minimum.usage.totalTokens, 'protected');
         }
-    }
-    const minimum = render(true);
-    if (minimum.usage.totalTokens > budget) {
-        throw new ContextBudgetExceededError(budget, minimum.usage.totalTokens, 'protected');
     }
     const removable = candidates.filter(item => !item.protected).sort((left, right) => left.score - right.score
         || (left.kind === 'section' && right.kind === 'section' ? right.id.localeCompare(left.id) : left.order - right.order));
@@ -623,7 +626,10 @@ export async function composeAgentContext(input: ContextCompositionInput, option
             ...(item.action === 'compressed' && item.compression ? { compression: item.compression } : {}),
             ...(item.kind === 'messages' ? {
                 messageRange: { start: item.group.firstIndex, end: item.group.firstIndex + item.group.messages.length },
-                tokens: { original: item.originalTokens, retained: item.action === 'dropped' ? 0 : groupTokens(item.group.messages) }
+                tokens: {
+                    original: item.originalTokens,
+                    retained: item.action === 'dropped' ? 0 : item.action === 'kept' ? item.originalTokens : groupTokens(item.group.messages)
+                }
             } : {}),
             ...(item.references ? { references: item.references } : {})
         }))
