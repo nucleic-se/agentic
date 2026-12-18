@@ -377,3 +377,22 @@ it.skipIf(process.platform === 'win32').each(['fs_write', 'fs_patch'])('rejects 
     expect(JSON.parse(result.stdout)).toMatchObject({ ok: false });
     expect(JSON.parse(result.stdout).content).toMatch(/regular file|ENXIO/);
 });
+
+it.skipIf(process.platform === 'win32')('rejects direct FIFO searches in every grep mode without waiting for a writer', () => {
+    expect(spawnSync('mkfifo', [join(root, 'pipe')]).status).toBe(0)
+    // Keep an accidental blocking open out of the test process.
+    const script = `
+        import { SearchToolRuntime } from ${JSON.stringify(new URL('../dist/tools/search.js', import.meta.url).href)}
+        const search = new SearchToolRuntime(process.argv[1])
+        const results = await Promise.all(['content', 'files_only', 'count'].map(output =>
+            search.call('search_grep', { pattern: 'hit', path: 'pipe', output })))
+        const invalid = await search.call('search_grep', { pattern: '[', path: 'pipe' })
+        console.log(JSON.stringify({ results, invalid }))
+    `
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', script, root], { timeout: 3000, encoding: 'utf8' })
+    expect(result.error).toBeUndefined()
+    expect(result.status).toBe(0)
+    const { results, invalid } = JSON.parse(result.stdout)
+    expect(invalid.content).toMatch(/^Invalid pattern:/)
+    expect(results).toEqual(Array(3).fill({ ok: false, content: 'Not a regular file' }))
+})

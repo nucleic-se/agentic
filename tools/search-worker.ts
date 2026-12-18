@@ -106,6 +106,18 @@ function* walkFiles(dir: string, root: string, include?: string, includeIgnored 
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
 
+// A file can become a pipe between directory enumeration and open. Inspect
+// the descriptor we will read and never wait for a pipe writer during open.
+function readSearchFile(abs: string): string | undefined {
+    try {
+        const fd = fs.openSync(abs, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK)
+        try {
+            const stat = fs.fstatSync(fd)
+            if (stat.isFile() && stat.size <= MAX_FILE_BYTES) return fs.readFileSync(fd, 'utf8')
+        } finally { fs.closeSync(fd) }
+    } catch { /* Skip unreadable or vanished files. */ }
+}
+
 function handleGrep(root: string, args: Record<string, unknown>, maxOutputBytes: number): ToolCallResult {
     const patternStr    = String(args['pattern'] ?? '').trim()
     if (!patternStr) return fail('pattern is required')
@@ -131,16 +143,16 @@ function handleGrep(root: string, args: Record<string, unknown>, maxOutputBytes:
         return fail(`Invalid pattern: ${e instanceof Error ? e.message : String(e)}`)
     }
 
+    const target = fs.statSync(searchRoot)
+    if (!target.isDirectory() && !target.isFile()) return fail('Not a regular file')
+
     // files_only and count modes — just track per-file info
     if (output === 'files_only' || output === 'count') {
         const fileCounts = new Map<string, number>()
         let truncated = false
         for (const abs of walkFiles(searchRoot, root, include, args.include_ignored === true)) {
-            let stat: fs.Stats
-            try { stat = fs.statSync(abs) } catch { continue }
-            if (stat.size > MAX_FILE_BYTES) continue
-            let fileContent: string
-            try { fileContent = fs.readFileSync(abs, 'utf8') } catch { continue }
+            const fileContent = readSearchFile(abs)
+            if (fileContent === undefined) continue
 
             const rel   = path.relative(root, abs)
             const lines = fileContent.split('\n')
@@ -182,11 +194,8 @@ function handleGrep(root: string, args: Record<string, unknown>, maxOutputBytes:
 
     for (const abs of walkFiles(searchRoot, root, include, args.include_ignored === true)) {
         if (truncated) break
-        let stat: fs.Stats
-        try { stat = fs.statSync(abs) } catch { continue }
-        if (stat.size > MAX_FILE_BYTES) continue
-        let fileContent: string
-        try { fileContent = fs.readFileSync(abs, 'utf8') } catch { continue }
+        const fileContent = readSearchFile(abs)
+        if (fileContent === undefined) continue
 
         const rel = path.relative(root, abs)
         const lines = fileContent.split('\n')
