@@ -2,7 +2,7 @@ import type { PolicyContext } from '../../contracts/IToolPolicy.js';
 import { sessionSummary } from './session-summary.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { ContextStep } from './context-lifecycle.js';
-import { toToolResultMessage } from '../ToolOutput.js';
+import { executionResultMessage, toToolResultMessage } from '../ToolOutput.js';
 import { applyOperationResolution, validateOperationResolution } from './resolution.js';
 import { createHash, randomUUID } from 'node:crypto';
 import { LLMContextOverflowError } from '../../contracts/llm.js';
@@ -775,9 +775,7 @@ class HarnessSessionClient implements SessionClient {
                                             }
                                             op.output = event.execution;
                                         }
-                                        const execution = event.execution;
-                                        const content = execution.result?.content ?? execution.error ?? `Tool call ${execution.status}`;
-                                        record.messages.push(toToolResultMessage({ id: execution.callId, name: execution.plan.name }, { ...execution.result, ok: execution.status === 'success', content: content }));
+                                        record.messages.push(executionResultMessage(event.execution));
                                     }, event.execution);
                                 }
                             },

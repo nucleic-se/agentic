@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
-import { toToolResultMessage } from '../ToolOutput.js';
+import { isDeepStrictEqual } from 'node:util';
+import { executionResultMessage, toToolResultMessage, toolResultDigest } from '../ToolOutput.js';
 import { commitJournalTransition } from '../ExecutionJournal.js';
-import type { SessionRecord, SessionStore, OperationResolution } from './types.js';
+import type { ToolExecution } from '../../contracts/agent.js';
+import type { Operation, SessionRecord, SessionStore, OperationResolution } from './types.js';
 
 /** Snapshot caller-supplied evidence before a host performs its revision-checked commit. */
 export function validateOperationResolution(resolution: OperationResolution): OperationResolution {
@@ -13,6 +15,57 @@ export function validateOperationResolution(resolution: OperationResolution): Op
     return input;
 }
 
+function operationCallId(op: Operation) {
+    return op.callId ?? (op.output as ToolExecution | undefined)?.callId;
+}
+
+// A provider ID can recur across turns. Never infer ownership from result order.
+// Preserve legacy single-call recovery, including interrupted calls without a result.
+function resolutionIndex(record: SessionRecord, op: Operation, callId: string): number | undefined {
+    const indices = record.messages.flatMap((m, i) => m.role === 'tool_result' && m.toolCallId === callId ? [i] : []);
+    const owners = record.operations.filter(o => o.kind === 'tool' && operationCallId(o) === callId);
+    if (owners.length === 1 && !indices.length) return -1;
+    // Legacy interrupted intents may have a placeholder but no execution receipt.
+    if (owners.length === 1 && indices.length === 1 && !op.output) {
+        const message = record.messages[indices[0]];
+        if (message.role === 'tool_result' && message.isError &&
+            (!op.name || !message.toolName || op.name === message.toolName)) return indices[0];
+        return undefined;
+    }
+    if (indices.length !== owners.length) return undefined;
+
+    // Match the multiset of persisted receipts without relying on turn order.
+    // Equal results elsewhere are harmless unless they collide with our target.
+    const available = new Map<string, number[]>();
+    for (const index of indices) {
+        const message = record.messages[index];
+        if (message.role !== 'tool_result') return undefined;
+        const key = toolResultDigest(message);
+        const bucket = available.get(key) ?? [];
+        bucket.push(index);
+        available.set(key, bucket);
+    }
+    let target: number | undefined;
+    for (const owner of [op, ...owners.filter(o => o !== op)]) {
+        const execution = owner.output as ToolExecution | undefined;
+        const call = { id: callId, name: owner.name };
+        if (execution?.callId !== undefined && execution.callId !== callId) return undefined;
+        const expected = owner.resolution ? toToolResultMessage(call, owner.resolution.result)
+            : execution?.plan ? executionResultMessage(execution)
+            : execution?.result ? toToolResultMessage(call, execution.result)
+            : undefined;
+        if (!expected) return undefined;
+        const matches = available.get(toolResultDigest(expected));
+        if (!matches?.length) return undefined;
+        if (owner === op) {
+            if (matches.length !== 1 || !isDeepStrictEqual(record.messages[matches[0]], expected)) return undefined;
+            target = matches[0];
+        }
+        matches.pop();
+    }
+    return target;
+}
+
 /** Shared pure transition for running hosts and fenced offline operator recovery. */
 export function applyOperationResolution(record: SessionRecord, operationId: string, resolution: OperationResolution): void {
     if (record.status === 'running' || record.status === 'waiting' || record.activeRunId)
@@ -20,18 +73,13 @@ export function applyOperationResolution(record: SessionRecord, operationId: str
     if (record.revision !== resolution.expectedRevision) throw new Error('Session revision conflict');
     const op = record.operations.find(item => item.id === operationId);
     if (!op || op.kind !== 'tool' || op.status !== 'unknown') throw new Error('Operation is not an unresolved tool effect');
-    const previous = op.output as import('../../contracts/agent.js').ToolExecution | undefined;
-    const callId = op.callId ?? previous?.callId;
+    const callId = operationCallId(op);
     if (!callId) throw new Error('Legacy operation lacks a tool call identity; preserve it for manual reconciliation');
+    const index = resolutionIndex(record, op, callId);
+    if (index === undefined) throw new Error('Ambiguous tool result identity; preserve the session for manual reconciliation');
     op.status = resolution.result.ok ? 'completed' : 'failed';
     op.resolution = structuredClone(resolution);
     const message = toToolResultMessage({ id: callId, name: op.name }, { ...resolution.result, content: resolution.result.content });
-    let index = record.messages.length - 1;
-    while (index >= 0) {
-        const item = record.messages[index];
-        if (item.role === 'tool_result' && item.toolCallId === callId) break;
-        index--;
-    }
     delete record.contextState;
     if (index >= 0) record.messages[index] = message;
     else record.messages.push(message);
@@ -62,8 +110,12 @@ export function inspectSessionRecovery(record: SessionRecord) {
         unfinishedInputCount: (record.inputReceipts ?? []).filter(r => ['accepted','running','interrupted'].includes(r.status)).length,
         queuedInputs: record.queue.length, pendingApprovals: record.approvals.length,
         unfinishedInputs: (record.inputReceipts ?? []).filter(r => r.status === 'accepted' || r.status === 'running' || r.status === 'interrupted').slice(0, 100).map(r => ({id:r.commandId.slice(0, 256),status:r.status})),
-        unresolvedTools: record.operations.filter(op => op.kind === 'tool' && ['intent','partial','unknown'].includes(op.status)).slice(0, 100).map(op => ({
-            id: op.id.slice(0, 256), name: op.name?.slice(0, 256), callId: op.callId?.slice(0, 256), status: op.status, resolvable: op.status === 'unknown' && Boolean(op.callId ?? (op.output as {callId?:string} | undefined)?.callId),
-        })),
+        unresolvedTools: record.operations.filter(op => op.kind === 'tool' && ['intent','partial','unknown'].includes(op.status)).slice(0, 100).map(op => {
+            const callId = operationCallId(op);
+            return {
+                id: op.id.slice(0, 256), name: op.name?.slice(0, 256), callId: op.callId?.slice(0, 256), status: op.status,
+                resolvable: op.status === 'unknown' && !!callId && resolutionIndex(record, op, callId) !== undefined,
+            };
+        }),
     };
 }

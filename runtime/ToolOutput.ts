@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { ToolExecution } from '../contracts/agent.js';
 import type { Message, ToolResultMessage } from '../contracts/llm.js';
 import type { ToolCallResult } from '../contracts/tool-runtime.js';
 
@@ -73,6 +74,16 @@ export function toToolResultMessage(call: { id: string; name?: string }, result:
     return { role: 'tool_result', toolCallId: call.id, ...(call.name === undefined ? {} : { toolName: call.name }),
         content: result.content, isError: !result.ok,
         ...(result.contentBlocks ? { contentBlocks: structuredClone(result.contentBlocks) } : {}) };
+}
+
+// Recovery must reconstruct exactly what the host wrote, including cancellation
+// before dispatch when no runtime result exists.
+export function executionResultMessage(execution: ToolExecution): ToolResultMessage {
+    return toToolResultMessage({ id: execution.callId, name: execution.plan.name }, {
+        ...execution.result,
+        ok: execution.status === 'success',
+        content: execution.result?.content ?? execution.error ?? `Tool call ${execution.status}`,
+    });
 }
 
 /** Preserve failure status on protocols without a native tool-error field. */

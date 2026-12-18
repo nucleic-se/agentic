@@ -70,3 +70,53 @@ it('offline reconciliation is revision fenced, redacted and never replays a tool
         expect(await readSqliteSession(path,'test')).toEqual(fixed);
     } finally {await store.close();await rm(dir,{recursive:true,force:true});}
 });
+
+it('resolves only the matching receipt when independent operations reuse a call ID', async () => {
+    const { resolveSessionOperation, inspectSessionRecovery } = await import('./resolution.js');
+    const dir = await mkdtemp(join(tmpdir(), 'reused-call-'));
+    const path = join(dir, 'sessions.sqlite');
+    const store = await createSqliteSessionStore(path);
+    try {
+        const tool = { kind: 'tool', callId: 'same', name: 'write', createdAt: 1 } as const;
+        const message = { role: 'tool_result', toolName: 'write', toolCallId: 'same' } as const;
+        const uncertain = { ...message, content: 'Uncertain', isError: true };
+        const success = { ...message, content: 'Independent', isError: false };
+        const first = { ...tool, id: 'a', runId: 'one', status: 'unknown',
+            output: { callId: 'same', status: 'unknown', result: { ok: false, content: uncertain.content } } } as const;
+        const second = { ...tool, id: 'b', runId: 'two', status: 'completed',
+            output: { callId: 'same', status: 'success', result: { ok: true, content: success.content } } } as const;
+        const base: SessionRecord = { id: 'test', revision: 0, title: '', createdAt: 1, updatedAt: 1, status: 'idle',
+            messages: [uncertain, success], operations: [first, second], approvals: [], queue: [], commandIds: [],
+            usage: { inputTokens: 0, outputTokens: 0 }, composition: 'test' };
+        const resolution = { expectedRevision: 0, evidence: 'Independent verification', result: { ok: true, content: 'Verified A' } };
+        await store.create(base);
+        const fixed = await resolveSessionOperation(store, base.id, 'a', resolution);
+        expect(fixed.messages).toEqual([{ ...success, content: 'Verified A' }, success]);
+        expect(fixed.operations[1]).toEqual(second);
+        expect(await readSqliteSession(path, base.id)).toEqual(fixed);
+
+        // A projected transcript can leave one ID but conflicting saved evidence.
+        const conflict = { ...base, id: 'conflict', operations: [first], messages: [success] };
+        await store.create(conflict);
+        expect(inspectSessionRecovery(conflict).unresolvedTools[0].resolvable).toBe(false);
+        await expect(resolveSessionOperation(store, conflict.id, 'a', resolution)).rejects.toThrow(/ambiguous/i);
+        expect(await store.get(conflict.id)).toEqual(conflict);
+
+        // Identical successes elsewhere must not prevent a unique resolution.
+        const repeated = { ...base, id: 'repeated', messages: [success, uncertain, success],
+            operations: [first, second, { ...second, id: 'c', runId: 'three' }] };
+        await store.create(repeated);
+        expect((await resolveSessionOperation(store, repeated.id, 'a', resolution)).messages)
+            .toEqual([success, { ...success, content: 'Verified A' }, success]);
+
+        for (const [id, messages] of Object.entries({ duplicate: [uncertain, uncertain], missing: [success],
+            partial: [uncertain], absent: [] })) {
+            const record = { ...base, id, messages };
+            await store.create(record);
+            expect(inspectSessionRecovery(record).unresolvedTools[0].resolvable).toBe(false);
+            await expect(resolveSessionOperation(store, id, 'a', resolution)).rejects.toThrow(/ambiguous/i);
+            expect(await store.get(id)).toEqual(record);
+            expect(await store.events(id)).toEqual([]);
+        }
+    } finally { await store.close(); await rm(dir, { recursive: true, force: true }); }
+});

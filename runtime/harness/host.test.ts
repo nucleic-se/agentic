@@ -193,6 +193,39 @@ describe('empty harness and effects', () => {
             await expect(client.approve(s.id, approval.id, true)).rejects.toThrow('stale'); expect(config.tools.call).toHaveBeenCalledOnce();
         } finally { await client.close(); }
     });
+    it.each(['before', 'after'] as const)('records cancellation %s tool dispatch without replaying the call', async when => {
+        const config = setup([proposal, answer]);
+        const client = await createHarness().compose(config);
+        try {
+            const { id } = await client.create();
+            // Cancel on either side of the dispatch boundary, without relying on timer ordering.
+            const commit = config.store.commit.bind(config.store);
+            vi.spyOn(config.store, 'commit').mockImplementation(async (...args) => {
+                await commit(...args);
+                if (when === 'before' && args[3].type === 'tool.intent') await client.cancel(id);
+            });
+            vi.mocked(config.tools.call).mockImplementation(async () => {
+                await client.cancel(id);
+                return { ok: false, errorKind: 'cancelled', content: 'Cancelled' };
+            });
+            await client.submit(id, 'start', { commandId: 'first' });
+            const record = await client.wait(id);
+            const dispatched = when === 'after';
+            expect(record.status).toBe('interrupted');
+            expect(record.operations.filter(op => op.kind === 'tool')).toMatchObject([{
+                callId: 'c', dispatched, status: dispatched ? 'unknown' : 'cancelled',
+            }]);
+            expect(record.messages.filter(m => m.role === 'tool_result')).toMatchObject([{ toolCallId: 'c', isError: true }]);
+            const next = client.submit(id, 'follow up', { commandId: 'second' });
+            if (dispatched) {
+                await expect(next).rejects.toThrow('Unknown tool outcome');
+            } else {
+                await next;
+                expect((await client.wait(id)).status).toBe('idle');
+            }
+            expect(config.tools.call).toHaveBeenCalledTimes(dispatched ? 1 : 0);
+        } finally { await client.close(); }
+    });
     it('denies stale approval after cancellation and leaves complete tool protocol', async () => {
         const config = setup([proposal,answer], { confirm:true }); const client = await createHarness().compose(config);
         try {
@@ -245,6 +278,55 @@ describe('isolated uncertain operations', () => {
             expect(continued.inputReceipts?.find(input => input.commandId === 'first')?.status).toBe('failed');
             expect(continued.inputReceipts?.find(input => input.commandId === 'new')?.status).toBe('completed');
             expect(continued.messages.some(message => message.role === 'tool_result' && message.content.includes('unresolved'))).toBe(true);
+        } finally { await client.close(); }
+    });
+    it('resolves a timeout after the same ID was cancelled before dispatch', async () => {
+        const config = setup([proposal, proposal], { execute: async () => ({
+            ok: false, errorKind: 'timeout', content: 'Deadline exceeded',
+        }) });
+        const client = await createHarness().compose(config);
+        try {
+            const { id } = await client.create();
+            const commit = config.store.commit.bind(config.store);
+            const spy = vi.spyOn(config.store, 'commit').mockImplementation(async (...args) => {
+                await commit(...args);
+                if (args[3].type === 'tool.intent') await client.cancel(id);
+            });
+            await client.submit(id, 'start', { commandId: 'start' });
+            const prior = await client.wait(id);
+            spy.mockRestore();
+            const cancelled = prior.messages.find(m => m.role === 'tool_result');
+            expect(cancelled).toMatchObject({ isError: true, toolCallId: 'c' });
+            await client.submit(id, 'retry', { commandId: 'retry' });
+            const before = await client.wait(id);
+            const target = before.operations.find(o => o.kind === 'tool' && o.status === 'unknown')!;
+            const fixed = await client.resolveOperation(id, target.id, {
+                expectedRevision: before.revision, evidence: 'Verified independently', result: { ok: true, content: 'Confirmed' },
+            });
+            expect(fixed.messages.filter(m => m.role === 'tool_result')).toEqual([
+                cancelled, expect.objectContaining({ content: 'Confirmed', isError: false }),
+            ]);
+            expect(config.tools.call).toHaveBeenCalledOnce();
+        } finally { await client.close(); }
+    });
+    it('keeps an independent success intact when resolving an earlier call with the same ID', async () => {
+        const other = { ...proposal, message: { ...proposal.message, toolCalls: [{ id: 'c', name: 'write', args: { path: 'other' } }] } };
+        let calls = 0;
+        const config = setup([proposal, other, answer], { execute: async () => ++calls === 1
+            ? { ok: false, content: 'lost', errorKind: 'unknown' } : { ok: true, content: 'second' } });
+        const client = await createHarness().compose({ ...config, unknownToolOutcomes: 'isolate' });
+        try {
+            const { id } = await client.create();
+            await client.submit(id, 'first', { commandId: 'first' });
+            const first = (await client.wait(id)).operations.find(op => op.kind === 'tool')!;
+            await client.submit(id, 'independent', { commandId: 'second' });
+            const before = await client.wait(id);
+            const fixed = await client.resolveOperation(id, first.id, {
+                expectedRevision: before.revision, evidence: 'Independent check', result: { ok: true, content: 'verified first' },
+            });
+            expect(fixed.messages.filter(m => m.role === 'tool_result').map(m => m.content)).toEqual(['verified first', 'second']);
+            expect(fixed.inputReceipts).toEqual(before.inputReceipts);
+            expect(calls).toBe(2);
         } finally { await client.close(); }
     });
     it('can explicitly continue a newer safe paused run without resolving an older unknown effect', async () => {
