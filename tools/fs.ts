@@ -129,7 +129,7 @@ const DEFINITIONS: ToolDefinition[] = [
     },
     {
         name:        'fs_patch',
-        description: 'Apply exact string replacements to a regular UTF-8 file of at most 256 KiB. Invalid UTF-8 is rejected unchanged. Each operation finds a unique literal string and replaces it. Fails safely if any search string is not found or matches multiple locations. Use this instead of fs_write when editing existing files.',
+        description: 'Edit a UTF-8 file up to 256 KiB. Each search must match exactly once and its replacement should change the text. Invalid UTF-8 or ambiguous matches leave the file unchanged. Prefer over fs_write for edits.',
         parameters: {
             type: 'object',
             required: ['path', 'patches'],
@@ -429,7 +429,7 @@ export class FsToolRuntime implements IToolRuntimeWithMeta {
 
     tools(): ToolDefinition[] {
         const definitions = structuredClone(DEFINITIONS)
-        definitions[0].description = `Read a regular file. By default PNG, JPEG, GIF and WebP files become native image attachments (up to 5 MiB, unchanged; requires an image-capable model). Image reads reject offset/limit. Explicit encoding selects text instead. UTF-8 pages contain complete numbered lines, up to ${this.textPageBytes} bytes including the continuation marker and at most 200 lines by default. Follow nextOffset for the next page; offset/limit select lines. A single line larger than the page is rejected. totalLines is available only after EOF. Base64 reads return the complete encoding, at most 256 KiB of encoded output; ranges require UTF-8.`
+        definitions[0].description = `Read a regular file. UTF-8 default: numbered lines (200 by default, ${this.textPageBytes} bytes including marker); use mode="bytes" for oversized lines. Continue at nextOffset. totalLines only at EOF. PNG/JPEG/GIF/WebP default to native images (5 MiB max, vision required). Specify encoding to override. No ranges on images or base64 (256 KiB encoded max).`
         for (const tool of definitions) {
             const schema = tool.name === 'fs_read' ? fsReadSchema : tool.name === 'fs_write' ? fsWriteSchema : undefined
             if (schema) tool.parameters = { ...z.toJSONSchema(schema), type: 'object' } as ToolDefinition['parameters']

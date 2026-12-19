@@ -8,6 +8,7 @@ import type { AnthropicSubscriptionProviderOptions } from './anthropic-subscript
 /** API-key selections derive an identity from known options. Supply a non-secret
  * providerIdentity when using opaque gateway settings or callbacks. */
 export type ProviderSelection =
+    | { provider: 'ollama'; auth: 'local'; model: string; numCtx?: number }
     | ({ provider: 'openai'; auth: 'api-key'; providerIdentity?: string } & OpenAICompatibleConfig)
     | ({ provider: 'anthropic'; auth: 'api-key'; providerIdentity?: string } & AnthropicConfig)
     | ({ provider: 'openai'; auth: 'subscription' } & SubscriptionProviderOptions)
@@ -45,12 +46,38 @@ function apiIdentity(config: Extract<ProviderSelection, { auth: 'api-key' }>, ba
     })).digest('hex');
 }
 
+const localHost = 'http://127.0.0.1:11434';
+export async function localOllamaModels() {
+    const response = await fetch(localHost + '/api/tags', { redirect: 'error', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw Error('Cannot list local Ollama models');
+    const { models } = await response.json() as { models: Array<{
+        name: string; digest: string; remote_host?: string; remote_model?: string;
+    }> };
+    return models.filter(m => m.digest && !m.remote_host && !m.remote_model && !/(?:-|:)cloud$/i.test(m.name));
+}
+
 /** Select a provider for Agentic's existing execution loop. Optional subscription
  * backends load only when selected; importing this module never acquires credentials.
  * API keys resolve from explicit options, then AGENTIC_*_API_KEY, then *_API_KEY.
  */
 export async function selectProvider(config: ProviderSelection): Promise<ILLMProvider> {
     if (typeof config.model !== 'string' || !config.model.trim()) throw new Error('Provider selection requires a nonempty model');
+    if (config.provider === 'ollama') {
+        const numCtx = config.numCtx ?? 8192;
+        if (config.auth !== 'local' || !Number.isSafeInteger(numCtx) || numCtx < 1)
+            throw Error('Invalid local Ollama configuration');
+        const entry = (await localOllamaModels()).find(m => m.name === config.model);
+        if (!entry) throw Error('Choose an installed local model by exact name from ollama list');
+        const { OllamaProvider } = await import('./ollama.js');
+        // Explicit empty key suppresses both Ollama and OpenAI environment defaults.
+        const provider = new OllamaProvider({ model: entry.name, baseUrl: localHost + '/v1', apiKey: '',
+            numCtx, reasoningEffort: 'none', extraBody: { keep_alive: '2m' } });
+        const identity = JSON.stringify([entry.name, entry.digest, numCtx]);
+        Object.defineProperty(provider, 'configurationIdentity', {
+            value: 'ollama-local-v1:' + createHash('sha256').update(identity).digest('hex'), enumerable: true,
+        });
+        return provider;
+    }
     if (config.provider !== 'openai' && config.provider !== 'anthropic') throw new Error('Unsupported provider selection');
     if (config.auth === 'api-key') {
         const env = config.provider === 'openai' ? 'OPENAI' : 'ANTHROPIC';

@@ -74,3 +74,17 @@ it('keeps file discovery opt-in and does not submit rejected commands', async ()
     await vi.waitFor(() => expect(f.text()).toContain('Workspace discovery is not enabled'));
     expect(f.client.submit).not.toHaveBeenCalled();
 });
+
+it('shows model, last input and active tool names without replay or tool arguments', async () => {
+    const f = fixture();
+    const s = await f.api.get('first');
+    s.status='running';
+    s.operations.push({kind:'model',id:'m',runId:'r',status:'completed',createdAt:1,output:{usage:{inputTokens:123,cacheReadTokens:80}}},
+        {kind:'tool',id:'t',runId:'r',status:'intent',createdAt:2,name:'fs_read',input:{path:'private-path'}});
+    const close = await startTerminalUi(f.api,{...f,model:'fixture',tokenBudget:8192}); cleanups.push(close);
+    f.input.write('/status\n');
+    await vi.waitFor(()=>expect(f.text()).toContain('Last model input: 123'));
+    for (const v of ['fixture','8192','80 cached','fs_read']) expect(f.text()).toContain(v);
+    expect(f.text()).not.toContain('private-path');
+    expect(f.client.submit).not.toHaveBeenCalled();
+});

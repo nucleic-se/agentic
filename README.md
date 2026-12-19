@@ -1,6 +1,6 @@
 # @nucleic-se/agentic
 
-Lean, domain-agnostic TypeScript primitives for building LLM agents: state graphs, LLM providers, tool runtimes, tool policy, prompt composition, context assembly, memory, and capability primitives.
+Agentic is a standalone coding harness and a TypeScript library for composing agents with shared tools, context management, permissions and durable sessions.
 
 Our [north star](docs/north-star.md) defines the shared Agentic/Gears direction:
 composable foundations, useful context and simple, maintainable code before feature breadth.
@@ -13,8 +13,71 @@ Requires `zod ^4.0.0` as a peer dependency and Node ≥ 20.18.1.
 
 For application integration, start with [embedding Agentic](docs/embedding.md):
 chat with your own history, coding with your own provider, or a durable Gears worker.
-See [provider access](docs/provider-access.md) to choose OpenAI or Anthropic with
-an API key or subscription authentication while retaining Agentic's execution loop.
+See [provider access](docs/provider-access.md) to choose local Ollama, OpenAI or Anthropic while retaining Agentic's execution loop.
+
+## Standalone coding harness
+
+From this checkout, run `npm ci` and `npm run agent -- --help`. To try the
+executable in a separate directory, run `npm pack` here, install the resulting
+tarball with `npm install /path/to/agentic.tgz` there and use `npx --no-install agentic`.
+The examples below assume the installed binary is on PATH. Use Node 22.19+
+for subscription access and install `@earendil-works/pi-ai@0.85.1` alongside
+the package for that mode. Local Ollama and API keys work without Pi.
+
+```bash
+agentic --provider ollama --list-models
+agentic --provider ollama --model gemma4:12b-mlx --read-only "Explain the tests"
+agentic --read-only --print "Review the changes described in README.md"
+echo "Which tests cover cancellation?" | agentic --read-only --json
+agentic --read-only --continue "Which case is missing?"
+agentic --resume SESSION_ID
+```
+
+Use `--list-models` with `--provider ollama` for installed local models or
+with OpenAI or Anthropic for the bundled subscription catalog. Catalog entries
+do not establish account access. Choose a model with `--model NAME` at startup.
+The terminal shows the configured model. Use `/status` for pending operations,
+last reported model input and cache reads, and cumulative session usage.
+
+A quoted prompt or piped input runs once. Use `-- "literal prompt"` to send
+one argument starting with a dash. Set `--output-tokens N` to reserve a smaller
+or larger response inside the working budget. Too small a reserve may truncate
+answers or tool calls. The default is 1,024 for local Ollama and 4,096 otherwise.
+Use `--terminal` for interactive
+line commands on redirected stdin. Unknown or repeated options fail.
+`--read-only` removes workspace edits and command execution, and cannot be
+combined with writable memory. Sessions and receipts still persist locally.
+Review tool permissions before using the coding harness on an untrusted repository.
+
+One-shot text prints the final answer. `--json` returns one object with
+`status`, plus `sessionId`, `response`, `error` and cumulative `sessionUsage`
+when available. Completed runs exit 0. An approval request cancels the run
+without granting it and returns `blocked` (exit 2). Interruption exits 130.
+Other failures exit 1. Review blocked or interrupted work interactively.
+Cancellation does not undo earlier effects.
+
+`--continue` selects the latest nonempty session with the same workspace and
+composition. `--resume ID` attaches a specific matching session. Repeat the
+same provider, model, tools and budget options. Neither flag replays work.
+With a new prompt, only idle sessions without pending input or approvals
+accept a one-shot continuation. Use separate data directories for separate
+accounts. Configuration matching does not authenticate a user.
+
+### Engineering checks
+
+```bash
+npm run eval:engineering
+npm run eval:engineering -- --local gemma4:12b-mlx
+```
+
+The offline run uses scripted model replies, real tools and disposable SQLite
+sessions. The optional local run grades exact file-backed diagnosis and a
+single approved patch against a fixed expected file. It rejects every other
+mutation and never runs generated code. The interruption case always uses
+scripted replies to check that replay after reopening does not append twice.
+A rejected proposal fails the strict score even if the final file is right.
+`toolBytes` measures serialized definitions per request. It is not token usage.
+Timings include provider startup when applicable.
 
 ## Composable harness and reference agent
 

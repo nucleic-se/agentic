@@ -1,6 +1,6 @@
 # Provider access
 
-Agentic supports explicit provider and authentication choices. All four run through Agentic's own model/tool loop, approvals, context preparation and execution receipts.
+Agentic supports explicit provider and authentication choices. These run through Agentic's own model/tool loop, approvals, context preparation and execution receipts.
 
 | Provider | Authentication | Access source |
 |---|---|---|
@@ -8,8 +8,33 @@ Agentic supports explicit provider and authentication choices. All four run thro
 | OpenAI | `subscription` | Existing Codex login, or caller-supplied credential callback |
 | Anthropic | `api-key` | Explicit key, `AGENTIC_ANTHROPIC_API_KEY`, then `ANTHROPIC_API_KEY` |
 | Anthropic | `subscription` | Anthropic OAuth login through the optional Pi-backed adapter |
+| Ollama | `local` | Exact installed name from `ollama list` on loopback |
 
 Choose the mode explicitly. Missing or expired subscription access never triggers API-key fallback, and API-key mode never searches subscription credentials. Model availability and usage limits depend on the selected account. API billing is separate from subscription allowances.
+
+## Local Ollama
+
+```bash
+npm run agent -- --provider ollama --model gemma4:12b-mlx --read-only "Explain this project"
+```
+
+The CLI uses `selectProvider({provider:'ollama', auth:'local', model})`.
+It checks local tags, rejects known remote entries, and sends requests to
+`http://127.0.0.1:11434/v1` without inheriting cloud keys or base URLs.
+The local server is trusted. The selector does not install models or
+switch providers. A different model digest requires a new session.
+
+The CLI defaults to an 8,192-token working budget including 1,024 reserved
+output tokens. Use `--context-tokens` for the working budget and
+`--output-tokens` for the output allowance within it. These choices
+change the session composition. The provider requests reasoning effort
+`none`. Check `ollama ps` to see the loaded context. The
+[OpenAI-compatible endpoint](https://docs.ollama.com/api/openai-compatibility#setting-the-local-context-size)
+does not guarantee control over runner context size. Use a model configured
+with the desired `num_ctx` in Ollama if memory is constrained. A larger
+working budget than the actual window can cause truncation, and a smaller
+one cannot force memory to be released. The existing OpenAI-compatible transport and JSON
+object mode remain in use.
 
 ## Reference CLI
 

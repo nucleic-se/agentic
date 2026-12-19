@@ -169,3 +169,23 @@ it.each(['openai', 'anthropic'] as const)('plugs the selected %s API provider di
         expect(optional.openaiImports + optional.anthropicImports).toBe(0);
     } finally { await rm(workspace, { recursive: true, force: true }); }
 });
+
+it('selects an installed local Ollama model without inheriting keys or remote endpoints', async () => {
+    for (const name of ['AGENTIC_OLLAMA_API_KEY','AGENTIC_OPENAI_API_KEY','AGENTIC_OLLAMA_BASE_URL'])
+        vi.stubEnv(name,'sensitive');
+    const fetch = vi.fn(async (url: string, _init?: RequestInit) => Response.json(url.endsWith('/api/tags')
+        ? {models:[{name:'fixture:1',digest:'abc'},{name:'hosted',remote_host:'remote'}]}
+        : {choices:[{finish_reason:'stop',message:{role:'assistant',content:'ok'}}]}));
+    vi.stubGlobal('fetch',fetch);
+    const config = {provider:'ollama',auth:'local',model:'fixture:1'} as const;
+    const provider = await selectProvider(config);
+    expect(provider.configurationIdentity).toMatch(/^ollama-local/);
+    await provider.turn({messages:[{role:'user',content:'test'}]});
+    const [url,init] = fetch.mock.calls[1];
+    expect(url).toBe('http://127.0.0.1:11434/v1/chat/completions');
+    expect(new Headers(init?.headers).has('authorization')).toBe(false);
+    expect(JSON.parse(String(init?.body))).toMatchObject({model:'fixture:1',reasoning_effort:'none',options:{num_ctx:8192}});
+    for (const model of ['hosted','missing','fixture:cloud'])
+        await expect(selectProvider({...config,model})).rejects.toThrow('local');
+    expect(fetch.mock.calls.filter(([url])=>url.endsWith('chat/completions'))).toHaveLength(1);
+});

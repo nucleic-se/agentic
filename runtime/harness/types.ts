@@ -89,6 +89,8 @@ export type RuntimeObservation = Readonly<
 >;
 
 export interface SessionUpdate {
+    /** Committed state, when available. Avoid rereading a transcript to detect approval. */
+    status?: SessionStatus;
     sessionId: string;
     type: 'changed' | 'delta';
     runId?: string;

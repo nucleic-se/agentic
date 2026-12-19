@@ -8,7 +8,7 @@ import type { IToolRuntime, ToolCallResult, ToolCallOptions } from '../contracts
 const DEFINITIONS: ToolDefinition[] = [
     {
         name:        'search_grep',
-        description: 'Search for a pattern (regex or literal) across files. Supports context lines, result limits, and output modes (content/files_only/count).',
+        description: 'Search file contents by regex or literal text.',
         parameters: {
             type: 'object',
             required: ['pattern'],
@@ -51,8 +51,12 @@ export class SearchToolRuntime implements IToolRuntime {
     }
 
     tools(): ToolDefinition[] {
-        return structuredClone(DEFINITIONS).map(tool => ({ ...tool,
-            description: `${tool.description} Respects .gitignore and excludes dependency/build/cache directories and common credential files by default; include_ignored overrides this. Hidden configuration is searchable; .git is always excluded. Output is bounded to ${this.maxOutputBytes} bytes. Truncated results require a narrower pattern/path. Matching lines come first; context uses remaining space. Omitted context and clipped long lines have notices; use fs_read for source lines. Files over 1 MiB are skipped.`,
+        const scope = ` Honors .gitignore; skips dependencies, builds, caches and common credentials unless include_ignored. Hidden files searchable; .git always excluded. Narrow results over ${this.maxOutputBytes} bytes.`
+        return structuredClone(DEFINITIONS).map(tool => ({
+            ...tool,
+            description: tool.description + scope + (tool.name === 'search_grep'
+                ? ' Skips files over 1 MiB. Matches take priority over context. Use fs_read for clipped lines.'
+                : ''),
         }))
     }
 

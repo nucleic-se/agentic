@@ -19,3 +19,17 @@ it('validates choices without silently falling back or requiring a model during 
     expect(() => providerOptions(['--context-tokens', 'NaN'], {})).toThrow('positive safe integer');
     expect(() => providerOptions(['--model'], {})).toThrow('Missing value');
 });
+
+it('uses a bounded local budget and refuses credential or login options with Ollama', () => {
+    const args = ['--provider','ollama','--model','fixture:1'];
+    expect(providerOptions(args,{})).toMatchObject({provider:'ollama',auth:'local',tokenBudget:8192});
+    for (const invalid of [['--auth','subscription'],['--login'],['--auth-file','path']])
+        expect(()=>providerOptions([...args,...invalid],{})).toThrow();
+});
+
+it('reserves an explicit output limit strictly inside the working budget', () => {
+    const base = ['--provider','ollama','--model','fixture','--output-tokens'];
+    expect(providerOptions([...base,'768'],{})).toMatchObject({outputTokens:768});
+    for (const bad of ['0','-1','1e2','1.2','8192','9007199254740992'])
+        expect(()=>providerOptions([...base,bad],{})).toThrow('output-tokens');
+});

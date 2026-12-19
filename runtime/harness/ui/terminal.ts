@@ -11,6 +11,8 @@ export interface TerminalUiOptions {
     input?: Readable;
     output?: Writable;
     sessionId?: string;
+    model?: string;
+    tokenBudget?: number;
     /** Enable bounded workspace discovery and explicit references; file contents are never attached. */
     workspace?: string;
 }
@@ -112,6 +114,18 @@ export async function startTerminalUi(client: SessionClient, options: TerminalUi
         if (command === '/status') {
             const session = await client.get(current.id);
             write(`Session ${session.id}: ${session.title}\nState: ${session.status}\nTokens: ${session.usage.inputTokens} input / ${session.usage.outputTokens} output\nQueued: ${session.queue.length}; approvals: ${session.approvals.length}; unknown operations: ${session.operations.filter(operation => operation.status === 'unknown').length}\n`);
+            let usage: SessionRecord['usage'] | undefined;
+            const pending: string[] = [];
+            for (const op of session.operations) {
+                if (op.status === 'intent') pending.push(op.name ?? op.kind);
+                if (op.kind === 'model' && op.status === 'completed')
+                    usage = (op.output as { usage?: SessionRecord['usage'] } | undefined)?.usage;
+            }
+            if (usage?.inputTokens) {
+                const cache = usage.cacheReadTokens === undefined ? '' : ` (${usage.cacheReadTokens} cached)`;
+                write(`Last model input: ${usage.inputTokens}${cache}\n`);
+            }
+            if (pending.length) write(`In progress: ${pending.join(', ')}\n`);
             if (session.error) write(`Error: ${session.error}\n`);
             if (references.size) write(`Pending file references: ${[...references].map(file => JSON.stringify(file)).join(', ')}\n`);
             return;
@@ -181,6 +195,7 @@ export async function startTerminalUi(client: SessionClient, options: TerminalUi
     });
     lines.on('close', close);
     write(`Agentic terminal — ${help}\n`);
+    if (options.model) write(`Model: ${options.model}${options.tokenBudget ? ' | Working budget: ' + options.tokenBudget : ''}\n`);
     attach(current);
     return close;
 }

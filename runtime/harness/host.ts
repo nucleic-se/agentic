@@ -174,7 +174,7 @@ class HarnessSessionClient implements SessionClient {
                     data,
                 } as SessionEvent),
             });
-            this.notify({ sessionId: id, type: 'changed', revision: record.revision, runId: record.activeRunId });
+            this.notify({ sessionId: id, type: 'changed', status: record.status, revision: record.revision, runId: record.activeRunId });
             return record;
         });
     }

@@ -32,7 +32,7 @@ it.each([
             '--import', 'data:text/javascript,' + encodeURIComponent(register),
             join(process.cwd(), 'dist/demo/agent/main.js'),
             ...('defaults' in choice ? [] : ['--provider', choice.provider, '--auth', choice.auth, '--model', choice.model]),
-            '--context-tokens', '32000', '--data', data, '--workspace', data,
+            '--terminal', '--context-tokens', '32000', '--data', data, '--workspace', data,
         ], {
             encoding: 'utf8', timeout: 15000,
             env: { ...process.env, AGENTIC_OPENAI_API_KEY: 'fixture-openai', AGENTIC_ANTHROPIC_API_KEY: 'fixture-anthropic' },
@@ -47,4 +47,14 @@ it.each([
     } finally {
         await rm(data, { recursive: true, force: true });
     }
+});
+
+it('lists installed local models without dispatch or reading subscription configuration', async () => {
+    const mock = `globalThis.fetch = async url => {
+        if (url !== 'http://127.0.0.1:11434/api/tags') throw Error('unexpected network');
+        return Response.json({models:[{name:'fixture:1',digest:'abc'},{name:'hosted',digest:'def',remote_host:'cloud'}]});
+    }`;
+    const output = execFileSync(process.execPath, ['--import','data:text/javascript,'+encodeURIComponent(mock),
+        'dist/demo/agent/main.js','--provider','ollama','--list-models'],{encoding:'utf8',timeout:5000});
+    expect(output.trim()).toBe('fixture:1');
 });

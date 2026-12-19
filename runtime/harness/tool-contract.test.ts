@@ -61,3 +61,13 @@ it('keeps valid coding reads when a sibling search has invalid limits through a 
         expect(tools.effectFor('nonexistent')).toBeUndefined();
     } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+it('keeps grep-only instructions off file discovery and documents both paging modes', () => {
+    const tools = codingToolRuntime(process.cwd()).tools();
+    const description = (name: string) => tools.find(tool => tool.name === name)!.description;
+    expect(description('search_find')).not.toMatch(/matching lines|1 MiB/i);
+    expect(description('search_grep')).toContain('1 MiB');
+    expect(description('fs_read')).toContain('mode');
+    expect(description('fs_read')).toContain('nextOffset');
+    expect(description('fs_patch')).toMatch(/differ|distinct|change the text/i);
+});

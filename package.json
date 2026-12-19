@@ -153,7 +153,8 @@
     "eval:retention:live": "npm run build && node dist/runtime/evaluation/retention-live-cli.js",
     "eval:retention": "npm run build && node dist/runtime/evaluation/retention-cli.js",
     "eval:context": "npm run build && node dist/runtime/evaluation/context-cli.js",
-    "eval:live": "npm run build && node dist/runtime/evaluation/live-cli.js"
+    "eval:live": "npm run build && node dist/runtime/evaluation/live-cli.js",
+    "eval:engineering": "npm run build && node dist/runtime/evaluation/engineering-cli.js"
   },
   "engines": {
     "node": ">=20.18.1"
@@ -177,5 +178,8 @@
     "@earendil-works/pi-ai": {
       "optional": true
     }
+  },
+  "bin": {
+    "agentic": "dist/demo/agent/main.js"
   }
 }
