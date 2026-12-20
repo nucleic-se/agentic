@@ -162,6 +162,7 @@ export class SubscriptionProvider implements ILLMProvider {
         signal?.throwIfAborted();
         if (!apiKey) throw new Error('No authorized subscription session');
         let contextRejected = false;
+        let status: number | undefined;
         const events = stream(this.#model, context, { apiKey, signal, transport: 'sse', maxRetries: 0,
             maxTokens: request.maxTokens, reasoningEffort: this.#options.reasoningEffort ?? 'low', toolChoice,
             sessionId: request.cacheScope === undefined ? undefined : hash(request.cacheScope),
@@ -175,6 +176,7 @@ export class SubscriptionProvider implements ILLMProvider {
                 }
                 signal?.throwIfAborted();
                 const response = await fetcher(url, init);
+                status = response.ok ? undefined : response.status;
                 if (!response.ok) contextRejected = isContextOverflowResponse(response.status, await response.clone().text());
                 return response;
             } });
@@ -190,7 +192,7 @@ export class SubscriptionProvider implements ILLMProvider {
             // with that default is unknown usage, not evidence of a free request.
             const known = measured.inputTokens + measured.outputTokens > 0;
             const message = native.errorMessage ?? `Provider stopped: ${native.stopReason}`;
-            if (!known) throw new Error(message);
+            if (!known) throw status === undefined ? new Error(message) : Object.assign(new Error(message), { status });
             throw new LLMProtocolError(message, { usage: measured });
         }
         const calls = native.content.flatMap(block => block.type === 'toolCall' ? [{ id: block.id, name: block.name, args: block.arguments }] : []);

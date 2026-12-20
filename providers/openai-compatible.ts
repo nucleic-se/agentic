@@ -361,6 +361,7 @@ function fromOpenAIResponse(res: OpenAIChatResponse): TurnResponse {
 }
 
 export class OpenAICompatibleProvider implements ILLMProvider {
+    protected readonly redirect: RequestRedirect = 'follow'
     protected readonly apiKey?: string
     protected readonly model: string
     protected readonly embeddingModel: string
@@ -495,6 +496,7 @@ export class OpenAICompatibleProvider implements ILLMProvider {
 
         const res = await fetch(`${this.baseUrl}/chat/completions`, {
             method: 'POST',
+            redirect: this.redirect,
             headers,
             body: JSON.stringify({ ...body, ...this.extraBody, ...(request.maxTokens !== undefined ? { max_tokens: request.maxTokens } : {}) }),
             signal: providerSignal(options),
@@ -592,7 +594,7 @@ export class OpenAICompatibleProvider implements ILLMProvider {
 
         return resilientPost<T>(
             `${this.baseUrl}${path}`,
-            { method: 'POST', headers, body: JSON.stringify(body), signal: providerSignal(options) },
+            { method: 'POST', redirect: this.redirect, headers, body: JSON.stringify(body), signal: providerSignal(options) },
             this.providerName,
             this.retryConfig,
         )

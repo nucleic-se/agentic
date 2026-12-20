@@ -122,3 +122,50 @@ Subscription adapters use the pinned optional `@earendil-works/pi-ai@0.85.1` bac
 The Anthropic subscription adapter sends native model/tool requests; it does not launch Claude Code or delegate Agentic's loop. Pi's OAuth transport adds Claude Code identity headers and a system-prompt prefix. That is a backend behavior, not a claim that Agentic is an official Anthropic client. Anthropic's access rules and billing can change independently of Agentic; see its [authentication guidance](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account) and [subscription/SDK usage update](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). Keep this transport distinction visible in benchmark configurations.
 
 The new adapter preserves signed thinking and tool-result image blocks through explicit message replay. It rejects opaque response-ID continuation and unsupported stop-sequence requests. Structured output uses a forced native result tool; combinations that cannot preserve that contract are rejected instead of silently changing thinking settings. Pi may repair incomplete tool-argument JSON before Agentic receives it; Agentic's normal tool-schema validation still applies. Request observers see decoded request bodies, never authentication headers. No live-account success is implied by the deterministic adapter tests.
+
+## Ordered local fallback
+
+Pick the primary explicitly for each task tier. Use a separate chain per primary
+and trust boundary. The primary is always first. This is a library composition,
+with no change to default CLI routing.
+
+```ts
+import { FallbackProvider, localOllamaFallback, localOllamaModels } from '@nucleic-se/agentic/providers'
+
+const installed = new Set(await localOllamaModels(baseUrl))
+const readiness = models.map(model => ({ model, installed: installed.has(model) }))
+const provider = new FallbackProvider(primary, models.map(model =>
+    localOllamaFallback({ baseUrl, model, contextTokens: 8192, tools: ['lookup'] })
+))
+```
+
+Use a trusted Ollama server with an explicit /v1 URL and exact local tags.
+Inventory queries use /api/tags without inference. This detects missing models
+and excludes advertised cloud routes. It cannot certify the server's behavior,
+available memory, model quality or supported context. Do not send sensitive
+inputs to an untrusted endpoint. The fallback receives visible messages,
+including earlier evidence, and system instructions. Assess data permissions
+before enabling it. For durable sessions bind the full ordered policy, endpoint,
+model and tool selection into the host's provider identity.
+
+Each eligible inference tries each route at most once. Underlying primary
+transport retries still apply. Transient transport, capacity and usage errors
+may switch providers. An explicit previousResponseId, visible partial stream,
+cancellation, protocol error or authorization failure stops switching. Tool
+operations are never retried here. Only the intersection of requested tools and
+the fallback allowlist can be returned. No tools are allowed by default.
+Provider continuation metadata and cache scope are stripped on fallback.
+A neutral instruction describes reduced capabilities. An optional onAttempt
+callback receives index (0 for primary) and outcome, without content or errors.
+A native host that already classified a safe pre-output failure may supply null
+as primary and enter directly at the first fallback.
+
+Unavailable routes cool down for 60 seconds per instance. The next eligible
+call after cooldown tries the primary again. There is no background polling.
+The local helper checks inventory before each candidate, limits that check to
+3 seconds, sets a 60-second abort signal per candidate and caps requested output
+at 1024 tokens. Caller cancellation and earlier deadlines still apply. Use an
+overall caller deadline for a multi-model chain. The serialized request byte
+guard allows two bytes per remaining context token. This is a heuristic.
+Servers may ignore num_ctx. No automatic history truncation, automatic model
+downloads or fleet-wide memory scheduling is performed.

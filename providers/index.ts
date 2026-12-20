@@ -18,3 +18,4 @@ export {
     sleep,
 } from './resilient-fetch.js'
 export type { RetryConfig } from './resilient-fetch.js'
+export * from './fallback.js'

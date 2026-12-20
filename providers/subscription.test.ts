@@ -224,3 +224,8 @@ it('preserves explicit HTTP context rejection through the backend as a typed fai
     await expect(provider.turn({messages:[{role:'user',content:'test'}]})).rejects.toBeInstanceOf(LLMContextOverflowError);
     expect(calls).toBe(1);
 });
+
+it('retains the transport status for fallback even with an opaque error body', async () => {
+    const provider = new SubscriptionProvider({model:'fixture',credentials:async()=>token,fetch:async()=>new Response('Unavailable',{status:503})})
+    await expect(provider.turn({messages:[]})).rejects.toMatchObject({status:503})
+})
