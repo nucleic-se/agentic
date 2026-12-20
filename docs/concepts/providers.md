@@ -131,7 +131,7 @@ not enable it for models that support structured tool calling correctly.
 ## SubscriptionProvider
 
 Optional subscription-auth backend implementing Agentic's `ILLMProvider`. Install
-`@earendil-works/pi-ai@0.85.1` and use Node >=22.19 for this backend; core usage does
+`@earendil-works/pi-ai@1.10.0` and use Node >=22.19 for this backend; core usage does
 not require that dependency. Authentication is loaded through `@openai-oauth/local`.
 
 ```ts
@@ -150,7 +150,7 @@ and receives the caller's cancellation signal. No agent runtime or CLI is invoke
 
 `capabilities` describes effective HTTP streaming, tool batching, zero automatic
 request retries, and advisory output limits. `maxTokens` reserves context space;
-the subscription endpoint does not enforce an output cap. Unknown provider
+Pi sends the requested maximum with a minimum of 16 tokens on Codex Responses. Unknown provider
 capabilities must never be interpreted as guarantees.
 
 The adapter preserves usage, including cached input and reasoning tokens without

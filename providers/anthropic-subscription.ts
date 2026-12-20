@@ -2,7 +2,7 @@ import { presentToolResult } from '../runtime/ToolOutput.js';
 import { createHash } from 'node:crypto';
 import { ANTHROPIC_MODELS } from '@earendil-works/pi-ai/providers/anthropic.models';
 import { stream } from '@earendil-works/pi-ai/api/anthropic-messages';
-import type { AssistantMessage as NativeMessage, Context, Model } from '@earendil-works/pi-ai';
+import { normalizeContext, type AssistantMessage as NativeMessage, type Context, type Model } from '@earendil-works/pi-ai';
 import { LLMProtocolError, type AssistantMessage, type ILLMProvider, type ProviderCallOptions,
     type StructuredRequest, type StructuredResponse, type TurnRequest, type TurnResponse, type TokenUsage,
     type ProviderCapabilities, type ProviderRequestObservation } from '../contracts/llm.js';
@@ -75,7 +75,7 @@ function restore(message: AssistantMessage, data: JsonValue): NativeMessage['con
             if (value.index !== callIndex) throw invalid();
             const call = message.toolCalls?.[callIndex++];
             if (!call) throw invalid();
-            return { type: 'toolCall', id: call.id, name: call.name, arguments: call.args,
+            return { type: 'toolCall', id: call.id, name: call.name, arguments: call.args as Record<string, JsonValue>,
                 thoughtSignature: signature('thoughtSignature'), namespace: signature('namespace') };
         }
         if (value.type !== 'thinking' || typeof value.thinking !== 'string' ||
@@ -164,7 +164,7 @@ export class AnthropicSubscriptionProvider implements ILLMProvider {
             const metadata = saved as { content: JsonValue; model?: string; providerThinkingLevel?: string } | undefined;
             const content: NativeMessage['content'] = metadata === undefined
                 ? [...(message.content ? [{ type: 'text' as const, text: message.content }] : []),
-                    ...(message.toolCalls ?? []).map(call => ({ type: 'toolCall' as const, id: call.id, name: call.name, arguments: call.args }))]
+                    ...(message.toolCalls ?? []).map(call => ({ type: 'toolCall' as const, id: call.id, name: call.name, arguments: call.args as Record<string, JsonValue> }))]
                 : restore(message, metadata.content);
             return { role: 'assistant', content, api: this.#model.api, provider: this.#model.provider, model: metadata?.model ?? this.#model.id,
                 usage: zeroUsage, ...(metadata?.providerThinkingLevel ? { providerThinkingLevel: metadata.providerThinkingLevel } : {}), stopReason: message.toolCalls?.length ? 'toolUse' : 'stop', timestamp: 0 };
@@ -195,7 +195,7 @@ export class AnthropicSubscriptionProvider implements ILLMProvider {
         if (!apiKey?.includes('sk-ant-oat')) throw new Error('An authorized Anthropic OAuth access token is required');
         let observationFailed = false;
         let observationError: unknown;
-        const events = stream(this.#model, context, {
+        const events = stream(this.#model, normalizeContext(context), {
             apiKey, signal, maxRetries: 0, maxTokens: request.maxTokens, toolChoice,
             thinkingEnabled: this.#options.thinkingEnabled,
             thinkingBudgetTokens: this.#options.thinkingBudgetTokens,
@@ -242,6 +242,8 @@ export class AnthropicSubscriptionProvider implements ILLMProvider {
             throw new LLMProtocolError('Anthropic stop reason does not match tool calls', { usage: measured });
         }
         if (new Set(calls.map(call => call.id)).size !== calls.length) throw new LLMProtocolError('Duplicate tool call IDs', { usage: measured });
+        if (native.content.some(block => block.type === 'toolCall' && block.argumentsError !== undefined))
+            throw new LLMProtocolError('Invalid tool arguments', { usage: measured });
         const message: AssistantMessage = { role: 'assistant', content: native.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(''),
             ...(calls.length ? { toolCalls: calls } : {}) };
         message.continuation = createContinuation(message, format, this.#identity, { content: annotations(native.content), model: native.model,

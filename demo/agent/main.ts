@@ -217,7 +217,7 @@ API keys: AGENTIC_OPENAI_API_KEY / OPENAI_API_KEY or AGENTIC_ANTHROPIC_API_KEY /
 main().catch((error) => {
     const message =
         error?.code === 'ERR_MODULE_NOT_FOUND' && String(error.message).includes('@earendil-works/pi-ai')
-            ? 'Subscription access requires @earendil-works/pi-ai@0.85.1 alongside Agentic. Local Ollama and API keys work without it.'
+            ? 'Subscription access requires @earendil-works/pi-ai@1.10.0 alongside Agentic. Local Ollama and API keys work without it.'
             : error instanceof Error
               ? error.message
               : String(error);

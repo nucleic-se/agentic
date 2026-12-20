@@ -37,7 +37,7 @@ it('observes the real normalized request and preserves usage and text signatures
     expect(deltas).toEqual(['OK']);
     expect(result.usage).toMatchObject({ inputTokens: 40, outputTokens: 7, cacheReadTokens: 20, cacheWriteTokens: 5, reasoningTokens: 3 });
     expect(requests[0]).toMatchObject({ parallel_tool_calls: true });
-    expect(requests[0]).not.toHaveProperty('max_output_tokens');
+    expect(requests[0]).toHaveProperty('max_output_tokens', 16); // Pi's minimum for Responses
     expect(provider.capabilities.outputLimit).toBe('advisory');
     const saved = JSON.parse(JSON.stringify(result.message));
     await provider.turn({ messages: [{ role: 'user', content: 'hello' }, saved] });
@@ -92,18 +92,16 @@ it('records the dependency boundary for malformed final tool arguments', async (
     const provider = new SubscriptionProvider({ model: 'fixture', credentials: async () => token, fetch: async () => new Response(
         events.map(event => `data: ${JSON.stringify(event)}\n\n`).join(''), { headers: { 'content-type': 'text/event-stream' } }),
     });
-    // The backend normalizes imperfect JSON. Execution still validates and
-    // authorizes the resulting arguments through the shared boundary.
-    const result = await provider.turn({ messages: [], tools: [{ name: 'write', description: 'Write a file', parameters: { type: 'object' } }] });
-    expect(result.stopReason).toBe('tool_use');
-    expect(result.message.toolCalls?.[0].args).toEqual({ path: 'file' });
+    // Invalid JSON must not become an executable empty argument object.
+    await expect(provider.turn({ messages: [], tools: [{ name: 'write', description: 'Write a file', parameters: { type: 'object' } }] }))
+        .rejects.toThrow('Invalid tool arguments');
 });
 
 it.each([
-    ['{"path":"workspace/file"', true, true],
-    ['{"path":"outside/file"', true, false],
-    ['{"path":', false, false],
-    ['{"path":42', false, false],
+    ['{"path":"workspace/file"}', true, true],
+    ['{"path":"outside/file"}', true, false],
+    ['{}', false, false],
+    ['{"path":42}', false, false],
 ] as const)('validates and authorizes normalized tool input %s', async (argumentsText, valid, allowed) => {
     const item = { type: 'function_call', id: 'fc_test', call_id: 'call_test', name: 'write', arguments: argumentsText };
     const events = [
@@ -157,7 +155,8 @@ it('preserves failure status in the decoded request without changing receipt tex
     expect(JSON.stringify(requests[0])).not.toContain('[Tool failed]');
     expect(JSON.stringify(requests[1])).toContain('[Tool failed]');
     expect(JSON.stringify(requests[1])).toContain('same evidence');
-    expect(requests[1]).toMatchObject({ instructions: 'root instructions', tools: [expect.objectContaining(tool)] });
+    expect(requests[1]).toHaveProperty('input.0', expect.objectContaining({role:'developer', content:'root instructions'}));
+    expect(requests[1]).toMatchObject({ tools: [expect.objectContaining(tool)] });
     expect(result.content).toBe('same evidence');
 });
 

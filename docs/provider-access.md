@@ -117,7 +117,7 @@ For OpenAI subscription selection, use `{ provider: 'openai', auth: 'subscriptio
 
 ## Optional backend and protocol limits
 
-Subscription adapters use the pinned optional `@earendil-works/pi-ai@0.85.1` backend. Install it in applications choosing those paths. OpenAI subscription access retains its existing Node 22.19+ backend requirement. API-only and empty-core consumers do not load Pi.
+Subscription adapters use the pinned optional `@earendil-works/pi-ai@1.10.0` backend. Install it in applications choosing those paths. OpenAI subscription access retains its existing Node 22.19+ backend requirement. API-only and empty-core consumers do not load Pi.
 
 The Anthropic subscription adapter sends native model/tool requests; it does not launch Claude Code or delegate Agentic's loop. Pi's OAuth transport adds Claude Code identity headers and a system-prompt prefix. That is a backend behavior, not a claim that Agentic is an official Anthropic client. Anthropic's access rules and billing can change independently of Agentic; see its [authentication guidance](https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account) and [subscription/SDK usage update](https://support.claude.com/en/articles/15036540-use-the-claude-agent-sdk-with-your-claude-plan). Keep this transport distinction visible in benchmark configurations.
 

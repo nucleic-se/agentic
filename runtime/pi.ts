@@ -99,7 +99,8 @@ export function installPiPreviews<M extends Message>(session: Session<M>, option
         if (!window || !session.getActiveToolNames().includes(piArchiveName)) return messages;
         // Leave headroom for SDK compaction, framing and estimation error.
         const budget = Math.floor(0.8 * (window - Math.min(options.reserveTokens(), window / 2)));
-        const fixed = Math.ceil((agent.state.systemPrompt.length + JSON.stringify(agent.state.tools).length) / 4);
+        // Pi 1.x estimates the prompt and tool declarations inside system messages.
+        const fixed = messages.some(m => m.role === 'system') ? 0 : Math.ceil((agent.state.systemPrompt.length + JSON.stringify(agent.state.tools).length) / 4);
         const groups: { tokens: number; protected: boolean; results: number[] }[] = [];
         let total = fixed;
         for (const [pos, m] of messages.entries()) {

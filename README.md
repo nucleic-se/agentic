@@ -21,7 +21,7 @@ From this checkout, run `npm ci` and `npm run agent -- --help`. To try the
 executable in a separate directory, run `npm pack` here, install the resulting
 tarball with `npm install /path/to/agentic.tgz` there and use `npx --no-install agentic`.
 The examples below assume the installed binary is on PATH. Use Node 22.19+
-for subscription access and install `@earendil-works/pi-ai@0.85.1` alongside
+for subscription access and install `@earendil-works/pi-ai@1.10.0` alongside
 the package for that mode. Local Ollama and API keys work without Pi.
 
 ```bash
@@ -162,7 +162,7 @@ defaults to `low`; selecting another effort changes the composition identity,
 so use that same configuration when continuing its saved sessions. See the
 subscription and SQLite requirements above and below.
 
-For the subscription backend below, install `@earendil-works/pi-ai@0.85.1`
+For the subscription backend below, install `@earendil-works/pi-ai@1.10.0`
 and use Node >=22.19. The core remains independent of this optional backend.
 
 ```ts

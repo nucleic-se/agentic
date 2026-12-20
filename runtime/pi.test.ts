@@ -94,3 +94,12 @@ it('rejects a formerly valid reference after entry replacement or duplicate inse
     entries[1].message.content[0].text = 'different evidence';
     expect(() => readPiToolResult(manager, args, () => true)).toThrow(/unavailable/);
 });
+
+it('counts transcript system instructions once when Pi includes them in its own estimate', async () => {
+    const { session, options, project, messages } = fixture();
+    session.agent.state.systemPrompt = 'x'.repeat(8000);
+    messages.unshift({ role: 'system', content: [{type:'text', text:session.agent.state.systemPrompt}] });
+    session.model.contextWindow = 24500; // 16,400 available, about 15,800 used
+    installPiPreviews(session, options);
+    expect(await project() === messages).toBe(true);
+});

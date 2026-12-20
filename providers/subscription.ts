@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { zstdDecompressSync } from 'node:zlib';
 import { OPENAI_CODEX_MODELS } from '@earendil-works/pi-ai/providers/openai-codex.models';
 import { stream } from '@earendil-works/pi-ai/api/openai-codex-responses';
-import type { AssistantMessage as NativeMessage, Context, Model } from '@earendil-works/pi-ai';
+import { normalizeContext, type AssistantMessage as NativeMessage, type Context, type Model } from '@earendil-works/pi-ai';
 import { openaiCredentials } from '@openai-oauth/local';
 import { LLMContextOverflowError, LLMProtocolError, type AssistantMessage, type ILLMProvider, type ProviderCallOptions,
     type StructuredRequest, type StructuredResponse, type TurnRequest, type TurnResponse, type TokenUsage,
@@ -76,7 +76,7 @@ function restore(message: AssistantMessage, data: JsonValue): NativeMessage['con
             if (value.index !== callIndex) throw invalid();
             const call = message.toolCalls?.[callIndex++];
             if (!call) throw invalid();
-            return { type: 'toolCall', id: call.id, name: call.name, arguments: call.args,
+            return { type: 'toolCall', id: call.id, name: call.name, arguments: call.args as Record<string, JsonValue>,
                 thoughtSignature: signature('thoughtSignature'), namespace: signature('namespace') };
         }
         if (value.type !== 'thinking' || typeof value.thinking !== 'string' ||
@@ -135,7 +135,7 @@ export class SubscriptionProvider implements ILLMProvider {
             const saved = readContinuation(message, format, this.#identity);
             const content: NativeMessage['content'] = saved === undefined
                 ? [...(message.content ? [{ type: 'text' as const, text: message.content }] : []),
-                    ...(message.toolCalls ?? []).map(call => ({ type: 'toolCall' as const, id: call.id, name: call.name, arguments: call.args }))]
+                    ...(message.toolCalls ?? []).map(call => ({ type: 'toolCall' as const, id: call.id, name: call.name, arguments: call.args as Record<string, JsonValue> }))]
                 : restore(message, saved);
             return { role: 'assistant', content, api: this.#model.api, provider: this.#model.provider, model: this.#model.id,
                 usage: zeroUsage, stopReason: message.toolCalls?.length ? 'toolUse' : 'stop', timestamp: 0 };
@@ -163,7 +163,7 @@ export class SubscriptionProvider implements ILLMProvider {
         if (!apiKey) throw new Error('No authorized subscription session');
         let contextRejected = false;
         let status: number | undefined;
-        const events = stream(this.#model, context, { apiKey, signal, transport: 'sse', maxRetries: 0,
+        const events = stream(this.#model, normalizeContext(context), { apiKey, signal, transport: 'sse', maxRetries: 0,
             maxTokens: request.maxTokens, reasoningEffort: this.#options.reasoningEffort ?? 'low', toolChoice,
             sessionId: request.cacheScope === undefined ? undefined : hash(request.cacheScope),
             fetch: async (url, init) => {
@@ -197,6 +197,8 @@ export class SubscriptionProvider implements ILLMProvider {
         }
         const calls = native.content.flatMap(block => block.type === 'toolCall' ? [{ id: block.id, name: block.name, args: block.arguments }] : []);
         if (new Set(calls.map(call => call.id)).size !== calls.length) throw new LLMProtocolError('Duplicate tool call IDs', { usage: measured });
+        if (native.content.some(block => block.type === 'toolCall' && block.argumentsError !== undefined))
+            throw new LLMProtocolError('Invalid tool arguments', { usage: measured });
         const message: AssistantMessage = { role: 'assistant', content: native.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(''),
             ...(calls.length ? { toolCalls: calls } : {}) };
         message.continuation = createContinuation(message, format, this.#identity, annotations(native.content));

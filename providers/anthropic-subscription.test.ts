@@ -133,7 +133,7 @@ it('isolates observations and stops HTTP dispatch when request journaling fails'
     expect(fetch).not.toHaveBeenCalled();
 });
 
-it('rejects duplicate tool identities and retains backend JSON-normalization behavior', async () => {
+it('rejects duplicate tool identities and rejects malformed final arguments', async () => {
     let duplicate = true;
     const provider = new AnthropicSubscriptionProvider({ model, credentials: async () => token, fetch: async () => response([
         { type: 'tool_use', id: 'same', name: 'read_file', json: '{"path":"file"' },
@@ -141,8 +141,7 @@ it('rejects duplicate tool identities and retains backend JSON-normalization beh
     ], 'tool_use') });
     await expect(provider.turn({ messages: [] })).rejects.toThrow('Duplicate tool call IDs');
     duplicate = false;
-    // Pi repairs partial JSON. The host must still validate and authorize the normalized arguments.
-    expect((await provider.turn({ messages: [] })).message.toolCalls?.[0].args).toEqual({ path: 'file' });
+    await expect(provider.turn({ messages: [] })).rejects.toThrow('Invalid tool arguments');
 });
 
 it('cancels an in-flight transport', async () => {

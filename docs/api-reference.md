@@ -302,7 +302,7 @@ Uses an existing local Codex login and the authenticated subscription
 Responses transport directly. It does not require Codex CLI, Gears, or a
 localhost proxy. Persist assistant messages with their continuation annotations
 and replay the selected history. Output-token limits are advisory. This optional
-backend requires `@earendil-works/pi-ai@0.85.1` and Node >=22.19.
+backend requires `@earendil-works/pi-ai@1.10.0` and Node >=22.19.
 
 ### `OllamaProvider`
 
