@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { codingAgentContext } from './agent-context.js';
+import { compositionFingerprint } from './composition.js';
 import { defaultAgentExtensions } from './preset.js';
 import type { Message } from '../../contracts/llm.js';
 
@@ -121,4 +122,32 @@ it('addresses reused tool IDs in the original transcript even behind a checkpoin
         const args = JSON.parse(text.match(/read_tool_result\((.+?)\)/)![1]);
         expect(readArchivedToolResult(messages, args).content).toBe(messages[3].content.slice(0, 8000));
     }
+});
+
+it('guides read-only reviews to verify the decisive branch without changing editing or caller prompts', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'coding-review-'));
+    try {
+        const prepare = async (readOnly: boolean, system?: string) => {
+            const extensions = await defaultAgentExtensions({ workspace, readOnly, system, tokenBudget: 8192 });
+            const context = await extensions.find(e => e.roles?.context)!.roles!.context!();
+            return context.assemble([{ role: 'user', content: 'Review the change' }], new AbortController().signal);
+        };
+        const review = await prepare(true);
+        expect(review.system).toContain('trace the decisive branch and its guards');
+        expect(review.system).toContain('state what remains unverified');
+        expect((await prepare(false)).system).not.toContain('For reviews,');
+        expect((await prepare(true, 'Caller rules')).system).toBe('Caller rules');
+    } finally { await rm(workspace, { recursive: true, force: true }); }
+});
+
+it.each([
+    { readOnly: true, system: undefined, compatible: false },
+    { readOnly: false, system: undefined, compatible: true },
+    { readOnly: true, system: 'Caller rules', compatible: true },
+    { readOnly: true, system: '', compatible: true },
+])('checks pre-review continuation for readOnly=$readOnly system=$system', async ({ readOnly, system, compatible }) => {
+    const current = await defaultAgentExtensions({ workspace: process.cwd(), readOnly, system, tokenBudget: 8192 });
+    const previous = current.map(extension => extension.id === 'context.budgeted'
+        ? { ...extension, version: '20.0.0' } : extension);
+    expect(compositionFingerprint(current) === compositionFingerprint(previous)).toBe(compatible);
 });

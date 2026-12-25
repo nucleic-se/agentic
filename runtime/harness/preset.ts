@@ -142,7 +142,8 @@ export async function defaultAgentExtensions(options: DefaultAgentOptions): Prom
                 skills: options.skills?.identity ?? null,
                 budget: tokenBudget,
             }),
-            version: '20.0.0',
+            // Only the built-in read-only prompt changed. Preserve other session fingerprints.
+            version: options.readOnly && options.system == null ? '20.1.0' : '20.0.0',
             apiVersion: 1,
             roles: {
                 context: () => codingAgentContext({
