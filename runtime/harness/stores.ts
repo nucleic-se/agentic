@@ -39,7 +39,15 @@ export class MemorySessionStore implements SessionStore {
         this.records.set(record.id, copy(record)); this.journal.set(record.id, []);
     }
     async get(id: string): Promise<SessionRecord | undefined> { this.check(); return copy(this.records.get(id)); }
-    async list(page?: SessionPage): Promise<SessionSummary[]> { this.check(); const { limit, offset } = bounds(page); return copy([...this.records.values()].sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).slice(offset, limit < 0 ? undefined : offset + limit).map(sessionSummary)); }
+    async list(page?: SessionPage): Promise<SessionSummary[]> {
+        this.check();
+        const { limit, offset } = bounds(page);
+        const records = [...this.records.values()];
+        const matches = page?.continuationFor === undefined ? records : records.filter(r =>
+            r.composition === page.continuationFor && (r.messages.length || r.queue.length));
+        return matches.sort((a, b) => b.updatedAt - a.updatedAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+            .slice(offset, limit < 0 ? undefined : offset + limit).map(sessionSummary);
+    }
     async commit(id: string, expected: number, record: SessionRecord, event: SessionEvent): Promise<void> {
         this.check(); validateCommit(id, expected, record, event);
         if (this.records.get(id)?.revision !== expected) throw new Error('Session revision conflict');
@@ -148,7 +156,16 @@ export async function createSqliteSessionStore(path: string): Promise<SessionSto
             },
             async list(page) {
                 check(); const { limit, offset } = bounds(page);
-                return database.prepare("SELECT json_object('id', id, 'revision', revision, 'title', json_extract(record, '$.title'), 'createdAt', json_extract(record, '$.createdAt'), 'updatedAt', json_extract(record, '$.updatedAt'), 'status', json_extract(record, '$.status')) AS summary FROM sessions ORDER BY json_extract(record, '$.updatedAt') DESC, id ASC LIMIT ? OFFSET ?").all(limit, offset).map(row => JSON.parse(String(row.summary)) as SessionSummary);
+                const composition = page?.continuationFor;
+                const filter = composition === undefined ? '' :
+                    `WHERE json_extract(record, '$.composition') = ?
+                     AND (json_array_length(record, '$.messages') > 0 OR json_array_length(record, '$.queue') > 0)`;
+                const args = composition === undefined ? [limit, offset] : [composition, limit, offset];
+                return database.prepare(`SELECT json_object('id', id, 'revision', revision,
+                    'title', json_extract(record, '$.title'), 'createdAt', json_extract(record, '$.createdAt'),
+                    'updatedAt', json_extract(record, '$.updatedAt'), 'status', json_extract(record, '$.status')) AS summary
+                    FROM sessions ${filter} ORDER BY json_extract(record, '$.updatedAt') DESC, id ASC LIMIT ? OFFSET ?`)
+                    .all(...args).map(row => JSON.parse(String(row.summary)) as SessionSummary);
             },
             async commit(id, expected, record, event) {
                 check(); validateCommit(id, expected, record, event);

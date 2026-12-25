@@ -98,7 +98,13 @@ export interface SessionUpdate {
     text?: string;
     revision?: number;
 }
-export interface SessionPage { limit: number; offset?: number }
+export interface SessionPage {
+    limit: number;
+    offset?: number;
+    /** Filter before pagination to sessions with this composition and messages or queued input.
+     * A lookup hint only. Callers must still verify the selected session before attaching. */
+    continuationFor?: string;
+}
 
 /** A commit atomically persists state and event, rejecting stale revisions. */
 export interface SessionStore extends ExecutionJournal<SessionRecord, SessionEvent> {

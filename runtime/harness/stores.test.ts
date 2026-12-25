@@ -20,6 +20,19 @@ function event(sequence: number): SessionEvent { return { schemaVersion: 1, id: 
 for (const backend of ['memory', 'sqlite']) {
     describe(`${backend} session store conformance`, () => {
         async function open() { const store = backend === 'memory' ? new MemorySessionStore() : await createSqliteSessionStore(await path()); stores.push(store); return store; }
+        it('filters nonempty matching sessions before paginating continuation candidates', async () => {
+            const store = await open();
+            const user = { role: 'user', content: 'hello' } as const;
+            await store.create({ ...record(), id: 'foreign', updatedAt: 4, composition: 'other', messages: [user] });
+            await store.create({ ...record(), id: 'empty', updatedAt: 3 });
+            await store.create({ ...record(), id: 'queued', updatedAt: 2, queue: [{ id: 'q', content: 'hi', mode: 'enqueue' }] });
+            await store.create({ ...record(), id: 'older', messages: [user] });
+            const page = { limit: 1, continuationFor: 'test' };
+            expect((await store.list(page)).map(s => s.id)).toEqual(['queued']);
+            expect((await store.list({ ...page, offset: 1 })).map(s => s.id)).toEqual(['older']);
+            expect(await store.list({ ...page, continuationFor: 'missing' })).toEqual([]);
+            expect(await store.list()).toHaveLength(4);
+        });
         it('projects small session lists independently of transcript and receipt size', async () => {
             const store = await open(), initial = record();
             const payload = 'private source '.repeat(100000);

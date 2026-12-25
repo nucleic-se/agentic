@@ -89,9 +89,9 @@ export async function attach(options: DefaultAgentOptions, id?: string) {
     const fingerprint = compositionFingerprint(extensions);
     const client = await createHarness().compose({ extensions, limits: options.limits });
     try {
-        const sessions = id ? [{ id }] : await client.list();
-        for (const session of sessions) {
-            const record = await client.get(session.id);
+        const selected = id || (await client.list({ limit: 1, continuationFor: fingerprint }))[0]?.id;
+        if (selected) {
+            const record = await client.get(selected);
             if (record.composition === fingerprint && (id || record.messages.length || record.queue.length))
                 return { client, sessionId: record.id };
         }
