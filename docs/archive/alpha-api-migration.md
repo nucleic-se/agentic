@@ -1,5 +1,7 @@
 # Alpha API migration: architecture audit fixes
 
+> Historical snapshot. See the [current guides](../../README.md#guides) for supported usage.
+
 These changes follow the September architecture audit. The library remains alpha; the changes below intentionally expose assumptions previously hidden by casts, ignored options or inconsistent selection rules.
 
 ## Budget-aware prompts and atomic groups

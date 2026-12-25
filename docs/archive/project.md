@@ -1,5 +1,7 @@
 # Project tracker
 
+> Historical snapshot. See the [current guides](../../README.md#guides) for supported usage.
+
 This tracker records implemented changes and open integration work. “Tested”
 means the named automated checks passed in this repository; it does not imply
 production maturity or real-world validation.
@@ -55,5 +57,5 @@ These items intentionally belong to Ivy rather than either framework:
 | I3 | Implemented and tested in Ivy | Ivy maps allow-list policy, fail-closed confirmation, hard context budgets, shared cancellation, events, and persisted `TurnRecord`s onto the kernel. |
 | I4 | Implemented and tested in Ivy | Focused native/manual, cancellation, policy, reconstruction, journal, and host tests pass; the superseded strategy loop was removed. |
 
-See [Ivy runtime boundary](./ivy-runtime-boundary.md) for the ownership and
+See [Ivy runtime boundary](../ivy-runtime-boundary.md) for the ownership and
 migration contract.

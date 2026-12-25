@@ -145,8 +145,8 @@ yet implement a storage-efficient branch DAG or selection of historical fork
 points. Forks do not inherit queued commands or approval authority. Execution
 resume checks the composition fingerprint; history remains readable independently.
 
-See [README usage](../README.md#composable-harness-and-reference-agent) for build,
-terminal, phone-on-Wi-Fi, token-file, and custom composition instructions.
+See [the coding harness guide](cli.md) for build,
+terminal, phone-on-Wi-Fi, and token-file instructions. See the [library guide](library.md) for composition.
 
 ## Current limits and remaining work
 

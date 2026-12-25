@@ -1,5 +1,7 @@
 # Architecture audit — 2026-09-06
 
+> Historical snapshot. See the [current guides](../../README.md#guides) for supported usage.
+
 Scope: the current `codex/composable-harness` working tree, including the recent shared execution/context refactor. Three specialist agents independently reviewed API composition, execution/recovery, and context/memory; the primary reviewer examined harness lifecycle. Findings were cross-checked and the specialists challenged their priorities. This is a review, not an implementation pass.
 
 Baseline: all 420 tests pass and TypeScript builds. Small executable reproductions uncovered additional behavior not covered by that suite. No production runtime or deployment was changed by this audit.

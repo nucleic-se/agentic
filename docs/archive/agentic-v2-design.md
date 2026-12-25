@@ -1,5 +1,7 @@
 # Agentic v2 direction
 
+> Historical snapshot. See the [current guides](../../README.md#guides) for supported usage.
+
 Agentic is an alpha, self-contained framework for general and experimental
 agent runtimes. Breaking changes are preferred over compatibility layers when
 they restore a clear invariant.
